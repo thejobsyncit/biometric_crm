@@ -37,14 +37,16 @@ export default function HomePage() {
             </p>
           </Link>
         </div>
+
+        <div className="pt-2 border-t border-slate-100 text-center">
+          <Link
+            href="/login"
+            className="text-xs font-semibold text-[#057B95] hover:underline"
+          >
+            Go to Sign In page →
+          </Link>
+        </div>
       </div>
     </main>
   );
-}
-import { redirect } from "next/navigation";
-
-export const instant = false;
-
-export default function Home() {
-  redirect("/login");
 }
