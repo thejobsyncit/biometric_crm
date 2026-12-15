@@ -1,16 +1,50 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
 
-export default function LoginPage() {
-  const [employeeCode, setEmployeeCode] = useState("");
-  const [password, setPassword] = useState("");
+export default function ResetPasswordPage() {
+  const router = useRouter();
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setError(null);
 
-    // Backend authentication சேர்த்த பிறகு இங்கே API call வரும்.
-    console.log({ employeeCode, password });
+    if (newPassword.length < 8) {
+      setError("New password must be at least 8 characters long.");
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ newPassword, confirmPassword }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        setError(data.error ?? "Unable to update password.");
+        return;
+      }
+
+      router.push(data.redirectTo ?? "/employee");
+      router.refresh();
+    } catch {
+      setError("Network error while updating password. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -20,59 +54,69 @@ export default function LoginPage() {
         className="w-full max-w-md space-y-5 rounded-xl bg-white p-8 shadow-lg"
       >
         <div className="text-center">
-          <h1 className="text-2xl font-bold text-gray-900">
-            Biometric CRM
+          <h1 className="text-2xl font-bold text-[#071F45]">
+            Reset Temporary Password
           </h1>
           <p className="mt-2 text-sm text-gray-600">
-            Sign in with your employee credentials
+            Set a new password to activate your GoJobSync CRM workspace.
           </p>
         </div>
 
         <div>
           <label
-            htmlFor="employeeCode"
+            htmlFor="newPassword"
             className="mb-1 block text-sm font-medium text-gray-700"
           >
-            Employee code or email
+            New password
           </label>
           <input
-            id="employeeCode"
-            name="employeeCode"
-            type="text"
-            autoComplete="username"
+            id="newPassword"
+            name="newPassword"
+            type="password"
+            autoComplete="new-password"
             required
-            value={employeeCode}
-            onChange={(event) => setEmployeeCode(event.target.value)}
-            placeholder="EMP-0001 or name@example.com"
-            className="w-full rounded-md border border-gray-300 px-3 py-2 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.target.value)}
+            placeholder="Minimum 8 characters"
+            className="w-full rounded-md border border-gray-300 px-3 py-2 outline-none focus:border-[#057B95] focus:ring-2 focus:ring-[#057B95]/20"
           />
         </div>
 
         <div>
           <label
-            htmlFor="password"
+            htmlFor="confirmPassword"
             className="mb-1 block text-sm font-medium text-gray-700"
           >
-            Password
+            Confirm new password
           </label>
           <input
-            id="password"
-            name="password"
+            id="confirmPassword"
+            name="confirmPassword"
             type="password"
-            autoComplete="current-password"
+            autoComplete="new-password"
             required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="Enter your password"
-            className="w-full rounded-md border border-gray-300 px-3 py-2 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            placeholder="Re-enter your new password"
+            className="w-full rounded-md border border-gray-300 px-3 py-2 outline-none focus:border-[#057B95] focus:ring-2 focus:ring-[#057B95]/20"
           />
         </div>
 
+        {error && (
+          <p
+            role="alert"
+            className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+          >
+            {error}
+          </p>
+        )}
+
         <button
           type="submit"
-          className="w-full rounded-md bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800"
+          disabled={submitting}
+          className="w-full rounded-md bg-[#057B95] px-4 py-2 font-semibold text-white hover:bg-[#04667C] disabled:opacity-60"
         >
-          Sign in
+          {submitting ? "Updating..." : "Save Password & Continue"}
         </button>
       </form>
     </main>

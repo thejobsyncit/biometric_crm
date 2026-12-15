@@ -1,15 +1,41 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
+  const router = useRouter();
   const [employeeId, setEmployeeId] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    // Connect this form to your authentication API when it is ready.
+    setError(null);
+    setSubmitting(true);
+
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ employeeId, password }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        setError(data.error ?? "Unable to sign in. Please check your credentials.");
+        return;
+      }
+
+      router.push(data.redirectTo ?? "/employee");
+      router.refresh();
+    } catch {
+      setError("Network error while signing in. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -103,11 +129,21 @@ export default function LoginPage() {
               </p>
             </div>
 
+            {error && (
+              <p
+                role="alert"
+                className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[13px] font-medium text-rose-700"
+              >
+                {error}
+              </p>
+            )}
+
             <button
               type="submit"
-              className="h-12 w-full rounded-lg bg-[#057B95] text-sm font-semibold tracking-wide text-white transition-colors hover:bg-[#04667C] focus:outline-none focus:ring-2 focus:ring-[#057B95] focus:ring-offset-2"
+              disabled={submitting}
+              className="h-12 w-full rounded-lg bg-[#057B95] text-sm font-semibold tracking-wide text-white transition-colors hover:bg-[#04667C] focus:outline-none focus:ring-2 focus:ring-[#057B95] focus:ring-offset-2 disabled:opacity-60"
             >
-              Log In
+              {submitting ? "Signing In..." : "Log In"}
             </button>
           </form>
 
