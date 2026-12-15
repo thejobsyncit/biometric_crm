@@ -106,6 +106,32 @@ export const INITIAL_EMPLOYEES: EmployeeRecord[] = [
     mustChangePassword: true,
     createdBy: 'EMP-0001',
   },
+    {
+    id: 'emp-4',
+    employeeCode: 'EMP-0020',
+    fullName: 'Suresh Menon',
+    email: 'suresh.m@plantcrm.in',
+    department: 'Production Line A',
+    role: 'manager',
+    shiftName: 'General Shift (09:00 - 18:00)',
+    deviceUserId: '120',
+    isActive: true,
+    mustChangePassword: false,
+    createdBy: 'EMP-0001',
+  },
+  {
+    id: 'emp-5',
+    employeeCode: 'EMP-0021',
+    fullName: 'Meera Iyer',
+    email: 'meera.i@plantcrm.in',
+    department: 'Administration',
+    role: 'super_admin',
+    shiftName: 'General Shift (09:00 - 18:00)',
+    deviceUserId: '121',
+    isActive: true,
+    mustChangePassword: false,
+    createdBy: 'SYSTEM_BOOTSTRAP',
+  },
 ];
 
 export const INITIAL_ATTENDANCE: DailyAttendanceRecord[] = [
