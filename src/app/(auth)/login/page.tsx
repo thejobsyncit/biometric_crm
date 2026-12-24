@@ -1,15 +1,99 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { verifyDeviceBiometric } from "@/lib/auth/webauthn-client";
+import type { UserRole } from "@/lib/crm-types";
+
+const ROLE_PORTALS: {
+  role: UserRole;
+  label: string;
+  subtitle: string;
+  placeholder: string;
+}[] = [
+  {
+    role: "employee",
+    label: "Employee",
+    subtitle: "Attendance, breaks, leaves & daily work reports",
+    placeholder: "e.g., EMP-0014 or rohit.s@plantcrm.in",
+  },
+  {
+    role: "hr_admin",
+    label: "HR Admin",
+    subtitle: "Employee IDs, unmapped punches, policies & payroll",
+    placeholder: "e.g., EMP-0001 or ananya.hr@plantcrm.in",
+  },
+  {
+    role: "super_admin",
+    label: "Super Admin",
+    subtitle: "Biometric terminal fleet, roles & plant-wide controls",
+    placeholder: "e.g., EMP-0021 or meera.i@plantcrm.in",
+  },
+  {
+    role: "manager",
+    label: "Manager",
+    subtitle: "Team live board, approvals & shift reports",
+    placeholder: "e.g., EMP-0020 or suresh.m@plantcrm.in",
+  },
+];
 
 export default function LoginPage() {
   const router = useRouter();
+  const [selectedRole, setSelectedRole] = useState<UserRole>("employee");
   const [employeeId, setEmployeeId] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [bioSubmitting, setBioSubmitting] = useState(false);
+
+  useEffect(() => {
+    const param = new URLSearchParams(window.location.search).get("role");
+    if (
+      param === "employee" ||
+      param === "hr_admin" ||
+      param === "super_admin" ||
+      param === "manager"
+    ) {
+      setSelectedRole(param);
+    }
+  }, []);
+
+  const activePortal =
+    ROLE_PORTALS.find((p) => p.role === selectedRole) ?? ROLE_PORTALS[0];
+
+  async function handleBiometricSignIn() {
+    setError(null);
+    setBioSubmitting(true);
+    try {
+      const matched = await verifyDeviceBiometric(employeeId || undefined);
+      const response = await fetch("/api/auth/webauthn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          employeeCode: matched.employeeCode,
+          credentialId: matched.credentialId,
+          expectedRole: selectedRole,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setError(data.error ?? "Biometric sign-in failed.");
+        return;
+      }
+      router.push(data.redirectTo ?? "/employee");
+      router.refresh();
+      window.location.assign(data.redirectTo ?? "/employee");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to verify Fingerprint / Face ID on this device."
+      );
+    } finally {
+      setBioSubmitting(false);
+    }
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -20,7 +104,11 @@ export default function LoginPage() {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ employeeId, password }),
+        body: JSON.stringify({
+          employeeId,
+          password,
+          expectedRole: selectedRole,
+        }),
       });
 
       const data = await response.json();
@@ -31,6 +119,7 @@ export default function LoginPage() {
 
       router.push(data.redirectTo ?? "/employee");
       router.refresh();
+      window.location.assign(data.redirectTo ?? "/employee");
     } catch {
       setError("Network error while signing in. Please try again.");
     } finally {
@@ -80,8 +169,43 @@ export default function LoginPage() {
 
       <section className="flex w-full items-center justify-center bg-white px-6 py-10 lg:w-[48%] lg:px-12">
         <div className="w-full max-w-[420px]">
-          <div className="mb-8 text-center">
-            <h2 className="text-[28px] font-bold leading-tight tracking-tight">Sign In</h2>
+          <div className="mb-6 text-center">
+            <h2 className="text-[28px] font-bold leading-tight tracking-tight">
+              {activePortal.label} Sign In
+            </h2>
+            <p className="mt-1.5 text-[13px] text-[#64748B]">
+              {activePortal.subtitle}
+            </p>
+          </div>
+
+          {/* Role Workspace Selector */}
+          <div
+            role="tablist"
+            aria-label="Select login role"
+            className="mb-6 grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-[#F3F4F6] p-1"
+          >
+            {ROLE_PORTALS.map((portal) => {
+              const isSelected = selectedRole === portal.role;
+              return (
+                <button
+                  key={portal.role}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    setSelectedRole(portal.role);
+                    setError(null);
+                  }}
+                  className={`rounded-lg px-2.5 py-2 text-[12px] font-semibold transition-all ${
+                    isSelected
+                      ? "bg-white text-[#071F45] shadow-xs"
+                      : "text-[#64748B] hover:text-[#071F45]"
+                  }`}
+                >
+                  {portal.label}
+                </button>
+              );
+            })}
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
@@ -92,10 +216,12 @@ export default function LoginPage() {
                 name="employeeId"
                 type="text"
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
                 required
                 value={employeeId}
                 onChange={(event) => setEmployeeId(event.target.value)}
-                placeholder="Enter your employee ID or email"
+                placeholder={activePortal.placeholder}
                 className="h-12 w-full rounded-lg border border-transparent bg-[#F3F4F6] px-4 text-sm font-medium text-[#1E293B] placeholder:text-[#64748B] transition-colors focus:border-[#057B95] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#057B95]/20"
               />
             </div>
@@ -160,6 +286,16 @@ export default function LoginPage() {
             <div className="h-px flex-1 bg-[#E2E8F0]" />
           </div>
 
+          <button
+            type="button"
+            onClick={handleBiometricSignIn}
+            disabled={bioSubmitting || submitting}
+            className="mb-3 flex h-12 w-full items-center justify-center gap-2.5 rounded-lg border border-[#057B95]/30 bg-[#057B95]/5 px-4 text-[13px] font-semibold text-[#057B95] transition-colors hover:bg-[#057B95]/10 focus:outline-none focus:ring-2 focus:ring-[#057B95] disabled:opacity-60"
+          >
+            <FingerprintIcon />
+            <span>{bioSubmitting ? "Verifying Biometric..." : "Sign in with Fingerprint / Face ID"}</span>
+          </button>
+
           <div className="flex min-h-12 w-full items-center justify-center gap-2.5 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5">
             <ShieldIcon />
             <span className="text-[13px] font-medium text-[#1E293B]">Admin-Issued IDs Only • Contact Plant HR</span>
@@ -215,6 +351,22 @@ function ShieldIcon() {
     <svg className="h-4 w-4 shrink-0 text-[#071F45]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+function FingerprintIcon() {
+  return (
+    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 12C2 6.5 6.5 2 12 2a10 10 0 0 1 8 4" />
+      <path d="M5 19.5C5.5 18 6 15 6 12c0-.7.12-1.37.34-2" />
+      <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02" />
+      <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" />
+      <path d="M8.65 22c.21-.66.45-1.32.57-2" />
+      <path d="M14 13.12c0 2.38 0 6.38-1 8.88" />
+      <path d="M2 16h.01" />
+      <path d="M21.8 16c.2-2 .131-5.354 0-6" />
+      <path d="M9 6.8a6 6 0 0 1 9 5.2c0 .47 0 1.17-.02 2" />
     </svg>
   );
 }

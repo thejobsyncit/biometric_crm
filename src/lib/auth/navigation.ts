@@ -21,7 +21,7 @@ export const SESSION_COOKIE_NAME = 'gjs_session';
 
 // Manager home (/team/live-board) exists now. Admin pages are not built yet.
 const HAS_MANAGER_PAGES = true;
-const HAS_ADMIN_PAGES = false;
+const HAS_ADMIN_PAGES = true;
 // Flip these as each manager page gets built
 const HAS_MANAGER_APPROVALS = true;
 const HAS_MANAGER_WORK_REPORTS = true;

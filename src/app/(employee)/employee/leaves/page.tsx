@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { INITIAL_LEAVES, LeaveItem } from '@/lib/crm-types';
 
 export default function EmployeeLeavesPage() {
@@ -10,31 +10,42 @@ export default function EmployeeLeavesPage() {
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
 
-  const resolveConflict = (id: string) => {
-    setLeaves((prev) =>
-      prev.map((lv) =>
-        lv.id === id ? { ...lv, status: 'cancelled_by_punch', conflictFlagged: false } : lv
-      )
-    );
+  useEffect(() => {
+    fetch('/api/leaves')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.leaves)) setLeaves(data.leaves);
+      })
+      .catch(() => {});
+  }, []);
+
+  const resolveConflict = async (id: string) => {
+    const res = await fetch('/api/leaves', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    const data = await res.json();
+    if (res.ok && Array.isArray(data.leaves)) {
+      setLeaves(data.leaves);
+    }
   };
 
-  const handleApplyLeave = (e: React.FormEvent) => {
+  const handleApplyLeave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!startDate || !endDate) return;
-    const newLeave: LeaveItem = {
-      id: `lv-${Date.now()}`,
-      leaveCode,
-      startDate,
-      endDate,
-      days: 1,
-      reason,
-      status: 'pending',
-      conflictFlagged: false,
-    };
-    setLeaves((prev) => [newLeave, ...prev]);
-    setStartDate('');
-    setEndDate('');
-    setReason('');
+    const res = await fetch('/api/leaves', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ leaveCode, startDate, endDate, reason }),
+    });
+    const data = await res.json();
+    if (res.ok && Array.isArray(data.leaves)) {
+      setLeaves(data.leaves);
+      setStartDate('');
+      setEndDate('');
+      setReason('');
+    }
   };
 
   const inputClass =

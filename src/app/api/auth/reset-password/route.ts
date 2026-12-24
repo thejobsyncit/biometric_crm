@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getRoleHomeRoute, SESSION_COOKIE_NAME } from '@/lib/auth/navigation';
 import { decodeSession, encodeSession } from '@/lib/auth/session';
+import { updateStorePassword } from '@/lib/auth/server-auth';
 
 export async function POST(request: Request) {
   const cookieStore = await cookies();
@@ -32,7 +33,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Passwords do not match.' }, { status: 400 });
   }
 
-  const updatedUser = { ...currentUser, mustChangePassword: false };
+  const updatedUser =
+    updateStorePassword(currentUser.employeeCode, newPassword) ?? {
+      ...currentUser,
+      mustChangePassword: false,
+    };
   const redirectTo = getRoleHomeRoute(updatedUser.role);
   const response = NextResponse.json({ user: updatedUser, redirectTo });
 

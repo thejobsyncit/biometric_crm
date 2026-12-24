@@ -1,15 +1,33 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BreakPolicy, INITIAL_SHIFTS, ShiftPolicy } from '@/lib/crm-types';
 
 export default function HrPoliciesPage() {
   const [shifts, setShifts] = useState<ShiftPolicy[]>(INITIAL_SHIFTS);
 
-  const updateBreakPolicy = (id: string, policy: BreakPolicy) => {
+  useEffect(() => {
+    fetch('/api/devices')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.shifts)) setShifts(data.shifts);
+      })
+      .catch(() => {});
+  }, []);
+
+  const updateBreakPolicy = async (id: string, policy: BreakPolicy) => {
     setShifts((prev) =>
       prev.map((s) => (s.id === id ? { ...s, breakPolicy: policy } : s))
     );
+    const res = await fetch('/api/devices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'update_shift_policy', shiftId: id, breakPolicy: policy }),
+    });
+    const data = await res.json();
+    if (res.ok && Array.isArray(data.shifts)) {
+      setShifts(data.shifts);
+    }
   };
 
   return (

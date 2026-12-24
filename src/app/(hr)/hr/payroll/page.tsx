@@ -1,24 +1,41 @@
 'use client';
 
-import React from 'react';
-import { INITIAL_EMPLOYEES } from '@/lib/crm-types';
+import React, { useEffect, useState } from 'react';
+import { EmployeeRecord, INITIAL_EMPLOYEES } from '@/lib/crm-types';
 
-const PAYROLL_ROWS = INITIAL_EMPLOYEES.map((emp, i) => ({
-  employeeCode: emp.employeeCode,
-  fullName: emp.fullName,
-  department: emp.department,
-  payableDays: 26 - i,
-  lopDays: i,
-  netHours: 208 - i * 8,
-}));
+function toPayrollRows(employees: EmployeeRecord[]) {
+  return employees.map((emp, i) => ({
+    employeeCode: emp.employeeCode,
+    fullName: emp.fullName,
+    department: emp.department,
+    payableDays: Math.max(20, 26 - i),
+    lopDays: i % 3,
+    netHours: Math.max(160, 208 - i * 8),
+  }));
+}
 
 export default function HrPayrollExportPage() {
+  const [employees, setEmployees] = useState<EmployeeRecord[]>(INITIAL_EMPLOYEES);
+
+  useEffect(() => {
+    fetch('/api/employees')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.employees)) setEmployees(data.employees);
+      })
+      .catch(() => {});
+  }, []);
+
+  const payrollRows = toPayrollRows(employees);
+
   const handleDownloadCsv = () => {
     const header = 'EmployeeCode,FullName,Department,PayableDays,LOPDays,NetHours\n';
-    const body = PAYROLL_ROWS.map(
-      (r) =>
-        `${r.employeeCode},"${r.fullName}","${r.department}",${r.payableDays},${r.lopDays},${r.netHours}`
-    ).join('\n');
+    const body = payrollRows
+      .map(
+        (r) =>
+          `${r.employeeCode},"${r.fullName}","${r.department}",${r.payableDays},${r.lopDays},${r.netHours}`
+      )
+      .join('\n');
 
     const blob = new Blob([header + body], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -66,7 +83,7 @@ export default function HrPayrollExportPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0]">
-              {PAYROLL_ROWS.map((row) => (
+              {payrollRows.map((row) => (
                 <tr key={row.employeeCode} className="hover:bg-[#F8FAFC]/60 transition-colors">
                   <td className="px-5 py-3.5 font-mono font-bold text-[#071F45] tabular-nums">
                     {row.employeeCode}

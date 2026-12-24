@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { EmployeeRecord, INITIAL_EMPLOYEES, UserRole } from '@/lib/crm-types';
 
 export default function HrEmployeesProvisioningPage() {
@@ -11,47 +11,65 @@ export default function HrEmployeesProvisioningPage() {
   const [department, setDepartment] = useState('Production Line A');
   const [role, setRole] = useState<UserRole>('employee');
   const [deviceUserId, setDeviceUserId] = useState('');
+  const [createdNotice, setCreatedNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch('/api/employees')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.employees)) setEmployees(data.employees);
+      })
+      .catch(() => {});
+  }, []);
 
   const nextAutoCode = `EMP-${String(employees.length + 20).padStart(4, '0')}`;
 
-  const handleCreateEmployee = (e: React.FormEvent) => {
+  const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fullName.trim() || !email.trim()) return;
+    setCreatedNotice(null);
+    setErrorMsg(null);
 
-    const created: EmployeeRecord = {
-      id: `emp-${Date.now()}`,
-      employeeCode: customCode.trim() || nextAutoCode,
-      fullName: fullName.trim(),
-      email: email.trim(),
-      department,
-      role,
-      shiftName: 'General Shift (09:00 - 18:00)',
-      deviceUserId: deviceUserId.trim() || null,
-      isActive: true,
-      mustChangePassword: true,
-      createdBy: 'EMP-0001',
-    };
+    const res = await fetch('/api/employees', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeCode: customCode.trim() || undefined,
+        fullName: fullName.trim(),
+        email: email.trim(),
+        department,
+        role,
+        deviceUserId: deviceUserId.trim() || null,
+      }),
+    });
 
-    setEmployees((prev) => [created, ...prev]);
+    const data = await res.json();
+    if (!res.ok) {
+      setErrorMsg(data.error ?? 'Unable to create employee.');
+      return;
+    }
+
+    if (Array.isArray(data.employees)) setEmployees(data.employees);
+    setCreatedNotice(
+      `Issued ${data.employee.employeeCode} (${data.employee.fullName}) • Temp password: ${data.tempPassword}`
+    );
     setCustomCode('');
     setFullName('');
     setEmail('');
     setDeviceUserId('');
   };
 
-  const toggleActiveStatus = (id: string) => {
-    setEmployees((prev) =>
-      prev.map((emp) =>
-        emp.id === id
-          ? {
-              ...emp,
-              isActive: !emp.isActive,
-              // Release hardware badge slot when employee exits
-              deviceUserId: emp.isActive ? null : emp.deviceUserId,
-            }
-          : emp
-      )
-    );
+  const toggleActiveStatus = async (id: string) => {
+    const res = await fetch('/api/employees', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    const data = await res.json();
+    if (res.ok && Array.isArray(data.employees)) {
+      setEmployees(data.employees);
+    }
   };
 
   const inputClass =
@@ -170,6 +188,18 @@ export default function HrEmployeesProvisioningPage() {
             />
           </div>
         </div>
+
+        {errorMsg && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[12px] font-medium text-rose-700">
+            {errorMsg}
+          </div>
+        )}
+
+        {createdNotice && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12px] font-medium text-[#047857]">
+            {createdNotice}
+          </div>
+        )}
 
         <div className="pt-1 flex flex-wrap items-center justify-between gap-3">
           <p className="text-[12px] text-[#64748B]">

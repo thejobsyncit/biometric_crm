@@ -2,9 +2,9 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Inter, Plus_Jakarta_Sans } from 'next/font/google';
-import { getRoleHomeRoute, ROLE_SIDEBAR_NAV } from '@/lib/auth/navigation';
+import { getRoleHomeRoute, ROLE_SIDEBAR_NAV, SessionUser } from '@/lib/auth/navigation';
 import type { UserRole } from '@/lib/crm-types';
 
 const inter = Inter({
@@ -47,6 +47,21 @@ export function RoleSidebarShell({
   const pathname = usePathname();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
+
+  useEffect(() => {
+    fetch('/api/auth/me')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.user) setSessionUser(data.user);
+      })
+      .catch(() => {});
+  }, []);
+
+  const displayName = sessionUser?.fullName ?? userName;
+  const displayMeta = sessionUser
+    ? `${sessionUser.employeeCode} • ${sessionUser.department || sessionUser.role}`
+    : userMeta;
 
   const navItems = ROLE_SIDEBAR_NAV[role] ?? [];
   const homeHref = getRoleHomeRoute(role);
@@ -158,9 +173,9 @@ export function RoleSidebarShell({
           {/* Bottom Frosted Profile Card */}
           <div className="relative z-10 mt-6 bg-white/[0.14] border border-white/[0.22] rounded-xl p-4 space-y-2.5">
             <div>
-              <p className="text-[13px] font-bold text-white leading-snug">{userName}</p>
+              <p className="text-[13px] font-bold text-white leading-snug">{displayName}</p>
               <p className="text-[11px] text-white/80 font-medium mt-0.5 tabular-nums">
-                {userMeta}
+                {displayMeta}
               </p>
             </div>
             {switchLink && (

@@ -1,21 +1,47 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { INITIAL_ATTENDANCE } from '@/lib/crm-types';
 
 export default function EmployeeAttendancePage() {
-  const [records] = useState(INITIAL_ATTENDANCE);
+  const [records, setRecords] = useState(INITIAL_ATTENDANCE);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [requestedOut, setRequestedOut] = useState('18:00');
   const [reason, setReason] = useState('');
   const [submittedDates, setSubmittedDates] = useState<string[]>([]);
 
-  const handleRegularize = (e: React.FormEvent) => {
+  useEffect(() => {
+    fetch('/api/attendance')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.records)) setRecords(data.records);
+        if (Array.isArray(data?.regularizations)) {
+          setSubmittedDates(
+            data.regularizations.map((r: { shiftDate: string }) => r.shiftDate)
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleRegularize = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDate || !reason.trim()) return;
-    setSubmittedDates((prev) => [...prev, selectedDate]);
-    setSelectedDate(null);
-    setReason('');
+    const res = await fetch('/api/attendance', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'regularize',
+        shiftDate: selectedDate,
+        requestedOut,
+        reason,
+      }),
+    });
+    if (res.ok) {
+      setSubmittedDates((prev) => [...prev, selectedDate]);
+      setSelectedDate(null);
+      setReason('');
+    }
   };
 
   return (

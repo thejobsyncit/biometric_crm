@@ -1,19 +1,142 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  EmployeeRecord,
   INITIAL_EMPLOYEES,
   INITIAL_UNMAPPED_PUNCHES,
   UnmappedPunch,
 } from '@/lib/crm-types';
+import {
+  enrollDeviceBiometric,
+  getStoredCredentials,
+  getWebAuthnStatus,
+  StoredBiometricCredential,
+  verifyDeviceBiometric,
+} from '@/lib/auth/webauthn-client';
+
+interface LinkedPunchLog {
+  id: string;
+  deviceUserId: string;
+  deviceName: string;
+  capturedAt: string;
+  employeeLabel: string;
+}
 
 export default function HrAttendanceMasterPage() {
+  const [employees, setEmployees] = useState<EmployeeRecord[]>(INITIAL_EMPLOYEES);
   const [unmapped, setUnmapped] = useState<UnmappedPunch[]>(INITIAL_UNMAPPED_PUNCHES);
   const [selectedEmpMap, setSelectedEmpMap] = useState<Record<string, string>>({});
+  const [punchedInToday, setPunchedInToday] = useState(2);
+  const [leaveConflicts, setLeaveConflicts] = useState(1);
+  const [linkedLogs, setLinkedLogs] = useState<LinkedPunchLog[]>([]);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [enrollEmpId, setEnrollEmpId] = useState(INITIAL_EMPLOYEES[1]?.id ?? INITIAL_EMPLOYEES[0].id);
+  const [bioSupported, setBioSupported] = useState(true);
+  const [bioWarning, setBioWarning] = useState<string | null>(null);
+  const [enrolledCreds, setEnrolledCreds] = useState<StoredBiometricCredential[]>([]);
+  const [bioBusy, setBioBusy] = useState(false);
+  const [bioMessage, setBioMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const handleLinkPunch = (punchId: string) => {
-    if (!selectedEmpMap[punchId]) return;
-    setUnmapped((prev) => prev.filter((p) => p.id !== punchId));
+  useEffect(() => {
+    const status = getWebAuthnStatus();
+    setBioSupported(status.supported);
+    setBioWarning(status.reason ?? null);
+    setEnrolledCreds(getStoredCredentials());
+
+    fetch('/api/devices')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data) return;
+        if (Array.isArray(data.employees)) setEmployees(data.employees);
+        if (Array.isArray(data.unmappedPunches)) setUnmapped(data.unmappedPunches);
+        if (data.summary) {
+          setPunchedInToday(data.summary.punchedInToday);
+          setLeaveConflicts(data.summary.leaveConflicts);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const selectedEnrollEmp = employees.find((e) => e.id === enrollEmpId) ?? employees[0];
+  const selectedEmpCredCount = enrolledCreds.filter(
+    (c) => c.employeeCode === selectedEnrollEmp.employeeCode
+  ).length;
+
+  const handleHrEnrollBiometric = async () => {
+    setBioBusy(true);
+    setBioMessage(null);
+    try {
+      await enrollDeviceBiometric(selectedEnrollEmp.employeeCode, selectedEnrollEmp.fullName);
+      setEnrolledCreds(getStoredCredentials());
+      setBioMessage({
+        type: 'ok',
+        text: `Enrolled Fingerprint / Face ID for ${selectedEnrollEmp.employeeCode} — ${selectedEnrollEmp.fullName} on this device.`,
+      });
+    } catch (err) {
+      setBioMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to enroll biometric.',
+      });
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  const handleHrVerifyBiometric = async () => {
+    setBioBusy(true);
+    setBioMessage(null);
+    try {
+      await verifyDeviceBiometric(selectedEnrollEmp.employeeCode);
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      setPunchedInToday((prev) => prev + 1);
+      setBioMessage({
+        type: 'ok',
+        text: `Biometric punch verified for ${selectedEnrollEmp.employeeCode} — ${selectedEnrollEmp.fullName} at ${nowTime}.`,
+      });
+    } catch (err) {
+      setBioMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Biometric verification failed.',
+      });
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  const handleLinkPunch = async (punchId: string) => {
+    const selectedEmpId = selectedEmpMap[punchId];
+    if (!selectedEmpId) {
+      setLinkError('Please select a CRM employee from the dropdown before clicking Link & Recalculate.');
+      return;
+    }
+
+    setLinkError(null);
+    const res = await fetch('/api/devices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'link_punch', punchId, employeeId: selectedEmpId }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setLinkError(data.error ?? 'Unable to link punch.');
+      return;
+    }
+
+    setUnmapped(data.unmappedPunches ?? []);
+    setPunchedInToday((prev) => prev + 1);
+    if (data.linked) {
+      setLinkedLogs((prev) => [
+        {
+          id: punchId,
+          deviceUserId: data.linked.deviceUserId,
+          deviceName: data.linked.deviceName,
+          capturedAt: '',
+          employeeLabel: data.linked.employeeLabel,
+        },
+        ...prev,
+      ]);
+    }
   };
 
   return (
@@ -40,7 +163,7 @@ export default function HrAttendanceMasterPage() {
             className="text-[30px] font-bold text-[#071F45] mt-2 tabular-nums leading-none"
             style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
           >
-            {INITIAL_EMPLOYEES.length}
+            {employees.filter((e) => e.isActive).length}
           </p>
         </div>
 
@@ -52,7 +175,7 @@ export default function HrAttendanceMasterPage() {
             className="text-[30px] font-bold text-[#047857] mt-2 tabular-nums leading-none"
             style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
           >
-            2
+            {punchedInToday}
           </p>
         </div>
 
@@ -76,7 +199,7 @@ export default function HrAttendanceMasterPage() {
             className="text-[30px] font-bold text-rose-600 mt-2 tabular-nums leading-none"
             style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
           >
-            1
+            {leaveConflicts}
           </p>
         </div>
       </div>
@@ -99,6 +222,19 @@ export default function HrAttendanceMasterPage() {
             {unmapped.length} pending
           </span>
         </div>
+
+        {linkError && (
+          <div className="mx-5 mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] font-medium text-amber-900">
+            {linkError}
+          </div>
+        )}
+
+        {linkedLogs.length > 0 && (
+          <div className="mx-5 mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12px] font-medium text-[#047857]">
+            Linked #{linkedLogs[0].deviceUserId} ({linkedLogs[0].deviceName}) to{' '}
+            <span className="font-bold">{linkedLogs[0].employeeLabel}</span> and recalculated shift attendance.
+          </div>
+        )}
 
         {unmapped.length === 0 ? (
           <div className="p-8 text-center">
@@ -140,7 +276,7 @@ export default function HrAttendanceMasterPage() {
                         className="h-9 px-3 rounded-lg bg-[#F3F4F6] border border-transparent text-[13px] font-medium text-[#1E293B] focus:bg-white focus:border-[#057B95] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#057B95]/20 transition-colors"
                       >
                         <option value="">Select employee...</option>
-                        {INITIAL_EMPLOYEES.map((emp) => (
+                        {employees.map((emp) => (
                           <option key={emp.id} value={emp.id}>
                             {emp.employeeCode} — {emp.fullName}
                           </option>
@@ -161,6 +297,89 @@ export default function HrAttendanceMasterPage() {
             </table>
           </div>
         )}
+      </div>
+
+      {/* Device Biometric Enrollment (Fingerprint / Face ID) */}
+      <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3
+              className="text-[15px] font-bold text-[#071F45]"
+              style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
+            >
+              Enroll Employee Fingerprint / Face ID (WebAuthn)
+            </h3>
+            <p className="text-[12px] text-[#64748B] mt-0.5">
+              Select an employee and enroll this device&apos;s Fingerprint, Touch ID, or Face ID for biometric login and punches.
+            </p>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+              selectedEmpCredCount > 0
+                ? 'bg-emerald-50 text-[#047857] border-emerald-200'
+                : 'bg-[#F3F4F6] text-[#475569] border-[#E2E8F0]'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                selectedEmpCredCount > 0 ? 'bg-[#047857]' : 'bg-[#64748B]'
+              }`}
+            />
+            {selectedEmpCredCount > 0
+              ? `${selectedEmpCredCount} credential(s) for ${selectedEnrollEmp.employeeCode}`
+              : `Not enrolled for ${selectedEnrollEmp.employeeCode}`}
+          </span>
+        </div>
+
+        {!bioSupported && bioWarning && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] font-medium text-amber-900">
+            {bioWarning}
+          </div>
+        )}
+
+        {bioMessage && (
+          <div
+            className={`rounded-lg border px-3.5 py-2.5 text-[12px] font-medium ${
+              bioMessage.type === 'ok'
+                ? 'border-emerald-200 bg-emerald-50 text-[#047857]'
+                : 'border-rose-200 bg-rose-50 text-rose-700'
+            }`}
+          >
+            {bioMessage.text}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <select
+            value={enrollEmpId}
+            onChange={(e) => setEnrollEmpId(e.target.value)}
+            className="h-10 px-3.5 rounded-lg bg-[#F3F4F6] border border-transparent text-[13px] font-medium text-[#1E293B] focus:bg-white focus:border-[#057B95] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#057B95]/20 transition-colors"
+          >
+            {employees.map((emp) => (
+              <option key={emp.id} value={emp.id}>
+                {emp.employeeCode} — {emp.fullName}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={handleHrEnrollBiometric}
+            disabled={!bioSupported || bioBusy}
+            className="h-10 px-4 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold transition-colors disabled:opacity-50"
+          >
+            Enroll Fingerprint / Face ID
+          </button>
+
+          <button
+            type="button"
+            onClick={handleHrVerifyBiometric}
+            disabled={!bioSupported || bioBusy || selectedEmpCredCount === 0}
+            className="h-10 px-4 rounded-lg border border-[#E2E8F0] bg-[#F3F4F6] hover:bg-[#E2E8F0]/70 text-[#071F45] text-[13px] font-semibold transition-colors disabled:opacity-50"
+          >
+            Test Biometric Punch
+          </button>
+        </div>
       </div>
     </div>
   );

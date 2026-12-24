@@ -1,9 +1,15 @@
 import { NextResponse } from 'next/server';
 import { getPostLoginRoute, SESSION_COOKIE_NAME } from '@/lib/auth/navigation';
-import { encodeSession, verifyCredentials } from '@/lib/auth/session';
+import { encodeSession } from '@/lib/auth/session';
+import { verifyStoreCredentials } from '@/lib/auth/server-auth';
 
 export async function POST(request: Request) {
-  let body: { employeeId?: string; employeeCode?: string; password?: string };
+  let body: {
+    employeeId?: string;
+    employeeCode?: string;
+    password?: string;
+    expectedRole?: string;
+  };
 
   try {
     body = await request.json();
@@ -13,6 +19,7 @@ export async function POST(request: Request) {
 
   const identifier = (body.employeeId ?? body.employeeCode ?? '').trim();
   const password = body.password ?? '';
+  const expectedRole = body.expectedRole?.trim();
 
   if (!identifier || !password) {
     return NextResponse.json(
@@ -21,11 +28,20 @@ export async function POST(request: Request) {
     );
   }
 
-  const user = verifyCredentials(identifier, password);
+  const user = verifyStoreCredentials(identifier, password);
   if (!user) {
     return NextResponse.json(
       { error: 'Invalid Employee ID / email or password.' },
       { status: 401 }
+    );
+  }
+
+  if (expectedRole && user.role !== expectedRole) {
+    return NextResponse.json(
+      {
+        error: `This account is registered as "${user.role.replace('_', ' ')}". Please switch to that role tab to sign in.`,
+      },
+      { status: 403 }
     );
   }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface TaskRow {
   id: string;
@@ -10,23 +10,54 @@ interface TaskRow {
 }
 
 export default function EmployeeWorkReportsPage() {
-  const [tasks, setTasks] = useState<TaskRow[]>([
-    { id: 't-1', title: 'Assembly Line A sensor calibration', hours: 3.5, status: 'Completed' },
-    { id: 't-2', title: 'Batch #42 quality inspection log', hours: 2.0, status: 'In Progress' },
-  ]);
+  const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [newTitle, setNewTitle] = useState('');
   const [newHours, setNewHours] = useState('1.5');
   const [summary, setSummary] = useState('');
   const [reportStatus, setReportStatus] = useState<'Draft' | 'Submitted'>('Draft');
 
-  const addTask = (e: React.FormEvent) => {
+  useEffect(() => {
+    fetch('/api/work-reports')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.report) {
+          setTasks(data.report.tasks ?? []);
+          setSummary(data.report.summary ?? '');
+          setReportStatus(data.report.status ?? 'Draft');
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const addTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
-    setTasks((prev) => [
-      ...prev,
-      { id: `t-${Date.now()}`, title: newTitle, hours: Number(newHours) || 1, status: 'Completed' },
-    ]);
-    setNewTitle('');
+    const res = await fetch('/api/work-reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'add_task',
+        title: newTitle,
+        hours: Number(newHours) || 1,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data.report) {
+      setTasks(data.report.tasks ?? []);
+      setNewTitle('');
+    }
+  };
+
+  const submitReport = async () => {
+    const res = await fetch('/api/work-reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'submit_report', summary }),
+    });
+    const data = await res.json();
+    if (res.ok && data.report) {
+      setReportStatus(data.report.status);
+    }
   };
 
   return (
@@ -136,7 +167,7 @@ export default function EmployeeWorkReportsPage() {
         </div>
 
         <button
-          onClick={() => setReportStatus('Submitted')}
+          onClick={submitReport}
           className="h-11 px-6 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-[#057B95] focus-visible:ring-offset-2 transition-colors"
         >
           Submit Daily Work Report
