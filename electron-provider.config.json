@@ -1,0 +1,32 @@
+{
+  "appId": "com.gojobsync.providerportal",
+  "productName": "GoJobSync Provider Admin Portal",
+  "directories": {
+    "output": "dist-electron-provider"
+  },
+  "extraMetadata": {
+    "main": "electron/provider-main.cjs"
+  },
+  "files": [
+    "electron/provider-main.cjs",
+    "electron/preload.cjs",
+    "package.json",
+    "!node_modules/**/*"
+  ],
+  "win": {
+    "icon": "electron/icon.ico",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "GoJobSync Provider Admin Portal"
+  }
+}

@@ -1,61 +1,64 @@
-import { NextResponse } from 'next/server';
-import { getCurrentSessionUser } from '@/lib/auth/server-auth';
-import { readCrmStore, StoredWorkReport, updateCrmStore } from '@/lib/db/crm-store';
-
-function defaultReport(): StoredWorkReport {
-  return {
-    shiftDate: '2026-12-15',
-    status: 'Draft',
-    summary: '',
-    tasks: [],
-  };
-}
+import { NextResponse } from "next/server";
+import { requireCustomerAuth } from "@/lib/auth/guards";
+import { d1All, d1Run } from "@/lib/db/d1";
 
 export async function GET() {
-  const session = await getCurrentSessionUser();
-  const employeeCode = session?.employeeCode ?? 'EMP-0014';
-  const store = readCrmStore();
-  const report = store.workReportsByEmployee[employeeCode] ?? defaultReport();
-  return NextResponse.json({ report });
+  const auth = await requireCustomerAuth();
+  if ("error" in auth) return auth.error;
+  const { session } = auth;
+
+  const isManagerOrAbove = session.role !== "employee";
+  const reports = await d1All(
+    isManagerOrAbove
+      ? `SELECT wr.id, wr.employee_id, e.employee_code, e.full_name, wr.shift_date,
+                wr.summary, wr.tasks, wr.status, wr.manager_comment, wr.submitted_at
+         FROM work_reports wr
+         JOIN employees e ON e.id = wr.employee_id
+         WHERE e.tenant_id = ?
+         ORDER BY wr.shift_date DESC LIMIT 50`
+      : `SELECT id, employee_id, shift_date, summary, tasks, status, manager_comment, submitted_at
+         FROM work_reports
+         WHERE employee_id = ?
+         ORDER BY shift_date DESC LIMIT 30`,
+    isManagerOrAbove ? [session.tenantId] : [session.id]
+  );
+
+  return NextResponse.json({ reports, report: reports[0] ?? null });
 }
 
 export async function POST(request: Request) {
-  const session = await getCurrentSessionUser();
-  const employeeCode = session?.employeeCode ?? 'EMP-0014';
+  const auth = await requireCustomerAuth();
+  if ("error" in auth) return auth.error;
+  const { session } = auth;
 
-  let body: {
-    action?: 'add_task' | 'submit_report';
-    title?: string;
-    hours?: number;
-    summary?: string;
-  };
-
+  let body: { shiftDate?: string; summary?: string; tasks?: unknown[]; status?: string };
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const report = updateCrmStore((store) => {
-    const current = store.workReportsByEmployee[employeeCode] ?? defaultReport();
+  const shiftDate = body.shiftDate || new Date().toISOString().slice(0, 10);
+  const status = body.status === "submitted" ? "submitted" : "draft";
 
-    if (body.action === 'add_task' && body.title?.trim()) {
-      current.tasks.push({
-        id: `t-${Date.now()}`,
-        title: body.title.trim(),
-        hours: Number(body.hours) || 1,
-        status: 'Completed',
-      });
-    } else if (body.action === 'submit_report') {
-      if (typeof body.summary === 'string') {
-        current.summary = body.summary;
-      }
-      current.status = 'Submitted';
-    }
+  await d1Run(
+    `INSERT INTO work_reports (employee_id, shift_date, summary, tasks, status, submitted_at)
+     VALUES (?, ?, ?, ?, ?, CASE WHEN ? = 'submitted' THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END)
+     ON CONFLICT(employee_id, shift_date) DO UPDATE SET
+       summary = excluded.summary,
+       tasks = excluded.tasks,
+       status = excluded.status,
+       submitted_at = COALESCE(excluded.submitted_at, work_reports.submitted_at),
+       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+    [
+      session.id,
+      shiftDate,
+      body.summary ?? "",
+      JSON.stringify(body.tasks ?? []),
+      status,
+      status,
+    ]
+  );
 
-    store.workReportsByEmployee[employeeCode] = current;
-    return current;
-  });
-
-  return NextResponse.json({ report });
+  return NextResponse.json({ ok: true, shiftDate, status });
 }

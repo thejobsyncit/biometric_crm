@@ -1,18 +1,15 @@
-import { cookies } from 'next/headers';
-import { redirect } from 'next/navigation';
-import { getPostLoginRoute, SESSION_COOKIE_NAME } from '@/lib/auth/navigation';
-import { decodeSession } from '@/lib/auth/session';
+import { redirect } from "next/navigation";
+import { getCustomerSession } from "@/lib/auth/guards";
+import { CUSTOMER_ROLE_HOME } from "@/lib/types/saas";
 
 export const instant = false;
 
 export default async function HomePage() {
-  const cookieStore = await cookies();
-  const session = decodeSession(cookieStore.get(SESSION_COOKIE_NAME)?.value);
-
+  const session = await getCustomerSession();
   if (session) {
-    redirect(getPostLoginRoute(session));
+    redirect(
+      session.mustChangePassword ? "/reset-password" : CUSTOMER_ROLE_HOME[session.role]
+    );
   }
-
-  redirect('/login');
+  redirect("/login");
 }
-

@@ -1,0 +1,357 @@
+import { NextResponse } from "next/server";
+import { logAudit, requireCustomerAuth } from "@/lib/auth/guards";
+import { hashPassword } from "@/lib/auth/password";
+import { d1All, d1First, d1Run } from "@/lib/db/d1";
+import { checkEmployeeCapacity, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
+import {
+  computeCtcBreakdown,
+  createDefaultStructure,
+  DEFAULT_GRACE_MINS,
+  DEFAULT_SHIFT_END,
+  DEFAULT_SHIFT_START,
+  round2,
+} from "@/lib/payroll/engine";
+
+export async function GET() {
+  const auth = await requireCustomerAuth(["super_admin"]);
+  if ("error" in auth) return auth.error;
+  const { session } = auth;
+
+  const today = new Date().toISOString().slice(0, 10);
+
+  const [company, employees, departments, designations, permissions, todayAttendance, leaveSummary, latestPayroll] =
+    await Promise.all([
+      d1First(
+        `SELECT id, tenant_code, name, industry, contact_email, contact_phone, status,
+                subscription_plan, subscription_status, subscription_valid_until,
+                max_employees, timezone, working_days, default_grace_mins
+         FROM companies WHERE id = ?`,
+        [session.tenantId]
+      ),
+      d1All<{ id: string; is_active: number; role: string }>(
+        `SELECT e.id, e.employee_code, e.full_name, e.email, e.department, e.department_id,
+                e.designation, e.role, e.is_active, e.joined_on
+         FROM employees e
+         WHERE e.tenant_id = ?
+         ORDER BY e.role ASC, e.employee_code ASC`,
+        [session.tenantId]
+      ),
+      d1All(
+        `SELECT d.id, d.name, d.code, d.manager_id, e.full_name AS manager_name,
+                (SELECT COUNT(*) FROM employees em WHERE em.department_id = d.id AND em.tenant_id = d.tenant_id AND em.is_active = 1) AS headcount
+         FROM departments d
+         LEFT JOIN employees e ON e.id = d.manager_id
+         WHERE d.tenant_id = ?
+         ORDER BY d.name ASC`,
+        [session.tenantId]
+      ),
+      d1All(
+        `SELECT id, title, department_id FROM designations WHERE tenant_id = ? ORDER BY title ASC`,
+        [session.tenantId]
+      ),
+      d1All(
+        `SELECT p.employee_id, e.employee_code, e.full_name, e.role, e.department,
+                p.can_approve_leave, p.can_forward_leave_to_hr, p.can_view_dept_reports,
+                p.can_manage_employees, p.can_manage_payroll, p.can_register_biometric
+         FROM company_role_permissions p
+         JOIN employees e ON e.id = p.employee_id
+         WHERE p.tenant_id = ?`,
+        [session.tenantId]
+      ),
+      d1All<{ status: string; late_by_mins: number }>(
+        `SELECT status, late_by_mins FROM attendance_daily WHERE tenant_id = ? AND shift_date = ?`,
+        [session.tenantId, today]
+      ),
+      d1All<{ status: string; cnt: number }>(
+        `SELECT status, COUNT(*) AS cnt FROM leave_requests WHERE tenant_id = ? GROUP BY status`,
+        [session.tenantId]
+      ),
+      d1First(
+        `SELECT month_key, total_employees, total_gross, total_net, status
+         FROM payroll_runs WHERE tenant_id = ? ORDER BY month_key DESC LIMIT 1`,
+        [session.tenantId]
+      ),
+    ]);
+
+  const activeCount = employees.filter((e) => e.is_active === 1).length;
+  return NextResponse.json({
+    company,
+    summary: {
+      totalEmployees: employees.length,
+      activeEmployees: activeCount,
+      inactiveEmployees: employees.length - activeCount,
+      presentToday: todayAttendance.length,
+      lateToday: todayAttendance.filter((a) => (a.late_by_mins ?? 0) > 0).length,
+      leaveSummary,
+      latestPayroll,
+    },
+    employees,
+    departments,
+    designations,
+    permissions,
+  });
+}
+
+export async function POST(request: Request) {
+  const auth = await requireCustomerAuth(["super_admin"]);
+  if ("error" in auth) return auth.error;
+  const { session } = auth;
+
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+
+  const action = String(body.action ?? "");
+
+  if (action === "create_department") {
+    const name = String(body.name ?? "").trim();
+    const code = String(body.code ?? "").trim().toUpperCase();
+    if (!name || !code) {
+      return NextResponse.json({ error: "Department name and code are required." }, { status: 400 });
+    }
+    const id = `dept-${crypto.randomUUID().slice(0, 8)}`;
+    await d1Run(
+      `INSERT INTO departments (id, tenant_id, name, code, manager_id) VALUES (?, ?, ?, ?, ?)`,
+      [id, session.tenantId, name, code, body.managerId ? String(body.managerId) : null]
+    );
+    await logAudit({
+      tenantId: session.tenantId,
+      actorScope: "customer",
+      actorId: session.id,
+      action: "CREATE_DEPARTMENT",
+      entityType: "department",
+      entityId: id,
+      newValues: { name, code },
+    });
+    return NextResponse.json({ ok: true, id }, { status: 201 });
+  }
+
+  if (action === "create_designation") {
+    const title = String(body.title ?? "").trim();
+    if (!title) {
+      return NextResponse.json({ error: "Designation title is required." }, { status: 400 });
+    }
+    const id = `desig-${crypto.randomUUID().slice(0, 8)}`;
+    await d1Run(
+      `INSERT INTO designations (id, tenant_id, title, department_id) VALUES (?, ?, ?, ?)`,
+      [id, session.tenantId, title, body.departmentId ? String(body.departmentId) : null]
+    );
+    return NextResponse.json({ ok: true, id }, { status: 201 });
+  }
+
+  if (action === "create_staff") {
+    const fullName = String(body.fullName ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
+    const role = String(body.role ?? "hr_admin");
+    const password = String(body.tempPassword ?? "Welcome@123");
+    const departmentId = body.departmentId ? String(body.departmentId) : null;
+
+    if (!fullName || !email || !["hr_admin", "manager", "employee"].includes(role)) {
+      return NextResponse.json(
+        { error: "Full name, email, and role (hr_admin, manager, or employee) are required." },
+        { status: 400 }
+      );
+    }
+
+    const capacity = await checkEmployeeCapacity(session.tenantId);
+    if (!capacity.allowed) {
+      return NextResponse.json(
+        {
+          error: `Employee capacity limit reached (${capacity.metrics.totalRegistered}/${capacity.metrics.maxEmployees}). Request a capacity increase first.`,
+        },
+        { status: 403 }
+      );
+    }
+
+    const dept = departmentId
+      ? await d1First<{ name: string }>(
+          `SELECT name FROM departments WHERE id = ? AND tenant_id = ?`,
+          [departmentId, session.tenantId]
+        )
+      : null;
+
+    const countRow = await d1First<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM employees WHERE tenant_id = ?`,
+      [session.tenantId]
+    );
+    const employeeCode =
+      String(body.employeeCode ?? "").trim().toUpperCase() ||
+      `${session.tenantCode.slice(0, 3)}-${String((countRow?.cnt ?? 0) + 101).padStart(4, "0")}`;
+
+    const id = `emp-${crypto.randomUUID().slice(0, 8)}`;
+    const hash = await hashPassword(password);
+    const designation =
+      String(body.designation ?? "").trim() ||
+      (role === "hr_admin"
+        ? "HR Admin"
+        : role === "manager"
+          ? "Department Manager"
+          : "Employee");
+
+    await d1Run(
+      `INSERT INTO employees (
+         id, tenant_id, employee_code, full_name, email, department, department_id,
+         designation, role, shift_id, shift_start, shift_end, grace_period_mins,
+         password_hash, must_change_password, is_active, created_by
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sh-general', ?, ?, ?, ?, 1, 1, ?)`,
+      [
+        id,
+        session.tenantId,
+        employeeCode,
+        fullName,
+        email,
+        dept?.name ?? (role === "hr_admin" ? "Human Resources" : "Operations"),
+        departmentId,
+        designation,
+        role,
+        DEFAULT_SHIFT_START,
+        DEFAULT_SHIFT_END,
+        DEFAULT_GRACE_MINS,
+        hash,
+        session.id,
+      ]
+    );
+
+    // Automatic GoJobSync Payroll Enrollment
+    const defStruct = createDefaultStructure(role, designation);
+    const defBreak = computeCtcBreakdown(defStruct);
+    await d1Run(
+      `INSERT OR IGNORE INTO payroll_profiles (
+         tenant_id, employee_id, pay_type, monthly_ctc, monthly_stipend,
+         basic_pct, hra_pct, medical_travel, pf_pct, enable_pf, enable_esi,
+         employee_lwf, employer_lwf, professional_tax, working_hours_per_day,
+         base_monthly_salary, hra, allowances, fixed_deductions, updated_by
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        session.tenantId,
+        id,
+        defStruct.payType,
+        defStruct.monthlyCtc,
+        defStruct.monthlyStipend,
+        defStruct.basicPct,
+        defStruct.hraPct,
+        defStruct.medicalTravel,
+        defStruct.pfPct,
+        defStruct.enablePf ? 1 : 0,
+        defStruct.enableEsi ? 1 : 0,
+        defStruct.employeeLwf,
+        defStruct.employerLwf,
+        defStruct.professionalTax,
+        defStruct.workingHoursPerDay,
+        defBreak.basicDa,
+        defBreak.hra,
+        round2(defBreak.medicalTravel + defBreak.specialAllowance),
+        defBreak.totalCompB,
+        session.id,
+      ]
+    );
+
+    if (role === "manager") {
+      await d1Run(
+        `INSERT INTO company_role_permissions (tenant_id, employee_id, can_approve_leave, can_forward_leave_to_hr, can_view_dept_reports, updated_by)
+         VALUES (?, ?, ?, ?, 1, ?)`,
+        [
+          session.tenantId,
+          id,
+          body.canApproveLeave === false ? 0 : 1,
+          body.canForwardLeaveToHr === false ? 0 : 1,
+          session.id,
+        ]
+      );
+      if (departmentId) {
+        await d1Run(
+          `UPDATE departments SET manager_id = ? WHERE id = ? AND tenant_id = ?`,
+          [id, departmentId, session.tenantId]
+        );
+      }
+    }
+
+    await logAudit({
+      tenantId: session.tenantId,
+      actorScope: "customer",
+      actorId: session.id,
+      action: "CREATE_COMPANY_STAFF",
+      entityType: "employee",
+      entityId: id,
+      newValues: { employeeCode, role, departmentId },
+    });
+
+    await syncEmployeeUsageEvent({
+      tenantId: session.tenantId,
+      eventType: "employee_created",
+      employeeId: id,
+      actorId: session.id,
+    });
+
+    return NextResponse.json({ ok: true, id, employeeCode, tempPassword: password }, { status: 201 });
+  }
+
+  return NextResponse.json({ error: "Unknown action." }, { status: 400 });
+}
+
+export async function PATCH(request: Request) {
+  const auth = await requireCustomerAuth(["super_admin"]);
+  if ("error" in auth) return auth.error;
+  const { session } = auth;
+
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+
+  const action = String(body.action ?? "");
+
+  if (action === "update_settings") {
+    await d1Run(
+      `UPDATE companies
+       SET name = COALESCE(?, name),
+           timezone = COALESCE(?, timezone),
+           working_days = COALESCE(?, working_days),
+           default_grace_mins = COALESCE(?, default_grace_mins),
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ?`,
+      [
+        body.name ? String(body.name) : null,
+        body.timezone ? String(body.timezone) : null,
+        body.workingDays ? String(body.workingDays) : null,
+        body.defaultGraceMins !== undefined ? Number(body.defaultGraceMins) : null,
+        session.tenantId,
+      ]
+    );
+    return NextResponse.json({ ok: true });
+  }
+
+  if (action === "update_permissions") {
+    const employeeId = String(body.employeeId ?? "");
+    if (!employeeId) {
+      return NextResponse.json({ error: "employeeId is required." }, { status: 400 });
+    }
+    await d1Run(
+      `INSERT INTO company_role_permissions (
+         tenant_id, employee_id, can_approve_leave, can_forward_leave_to_hr, can_view_dept_reports, updated_by
+       ) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(tenant_id, employee_id) DO UPDATE SET
+         can_approve_leave = excluded.can_approve_leave,
+         can_forward_leave_to_hr = excluded.can_forward_leave_to_hr,
+         can_view_dept_reports = excluded.can_view_dept_reports,
+         updated_by = excluded.updated_by,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+      [
+        session.tenantId,
+        employeeId,
+        body.canApproveLeave ? 1 : 0,
+        body.canForwardLeaveToHr ? 1 : 0,
+        body.canViewDeptReports ? 1 : 0,
+        session.id,
+      ]
+    );
+    return NextResponse.json({ ok: true });
+  }
+
+  return NextResponse.json({ error: "Unknown action." }, { status: 400 });
+}

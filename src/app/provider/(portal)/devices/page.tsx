@@ -1,0 +1,203 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+interface DeviceRow {
+  id: string;
+  serial_number: string;
+  device_name: string;
+  location_label: string | null;
+  manufacturer: string;
+  tenant_id: string | null;
+  tenant_code: string | null;
+  company_name: string | null;
+  auth_status: string;
+  sync_status: string;
+  last_heartbeat_at: string | null;
+  last_error: string | null;
+}
+
+interface CompanyOption {
+  id: string;
+  tenant_code: string;
+  name: string;
+}
+
+interface SyncLogRow {
+  id: string;
+  serial_number: string;
+  event_type: string;
+  status: string;
+  records_processed: number;
+  error_message: string | null;
+  created_at: string;
+}
+
+export default function ProviderDeviceManagementPage() {
+  const [devices, setDevices] = useState<DeviceRow[]>([]);
+  const [companies, setCompanies] = useState<CompanyOption[]>([]);
+  const [syncLogs, setSyncLogs] = useState<SyncLogRow[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [serialNumber, setSerialNumber] = useState("");
+  const [deviceName, setDeviceName] = useState("");
+  const [locationLabel, setLocationLabel] = useState("");
+  const [manufacturer, setManufacturer] = useState("generic");
+  const [tenantId, setTenantId] = useState("");
+
+  async function load() {
+    const res = await fetch("/api/provider/devices");
+    if (!res.ok) return;
+    const json = (await res.json()) as {
+      devices: DeviceRow[];
+      companies: CompanyOption[];
+      syncLogs: SyncLogRow[];
+    };
+    setDevices(json.devices);
+    setCompanies(json.companies);
+    setSyncLogs(json.syncLogs);
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function registerDevice(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/provider/devices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        serialNumber,
+        deviceName,
+        locationLabel,
+        manufacturer,
+        tenantId: tenantId || null,
+      }),
+    });
+    const json = (await res.json()) as { serialNumber?: string; deviceToken?: string; error?: string };
+    if (res.ok) {
+      setSerialNumber("");
+      setDeviceName("");
+      setLocationLabel("");
+      setNotice(`Device ${json.serialNumber} authorized! Save Device Auth Token (shown once): ${json.deviceToken}`);
+      load();
+    } else {
+      setNotice(json.error ?? "Failed to register device.");
+    }
+  }
+
+  async function actOnDevice(id: string, action: "authorize" | "revoke" | "transfer", targetTenantId?: string) {
+    await fetch("/api/provider/devices", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, action, tenantId: targetTenantId ?? null }),
+    });
+    setNotice(`Device ${action}d successfully.`);
+    load();
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">Centralized Biometric Device Management</h1>
+        <p className="text-[13px] text-slate-500">
+          Register, authorize, revoke, and assign biometric hardware terminals across subscribed companies without accessing private employee biometric templates.
+        </p>
+      </div>
+
+      {notice && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-[13px] font-medium text-[#071F45] break-all">
+          {notice}
+        </div>
+      )}
+
+      <form onSubmit={registerDevice} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+        <h2 className="font-bold text-[15px]">Register &amp; Authorize New Biometric Device</h2>
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+          <input required value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} placeholder="Serial (e.g. BIO-0042)" className="h-10 rounded-lg border border-slate-200 px-3 text-[13px] uppercase font-mono" />
+          <input required value={deviceName} onChange={(e) => setDeviceName(e.target.value)} placeholder="Device Name" className="h-10 rounded-lg border border-slate-200 px-3 text-[13px]" />
+          <input value={locationLabel} onChange={(e) => setLocationLabel(e.target.value)} placeholder="Location (Main Gate)" className="h-10 rounded-lg border border-slate-200 px-3 text-[13px]" />
+          <input value={manufacturer} onChange={(e) => setManufacturer(e.target.value)} placeholder="Vendor (generic)" className="h-10 rounded-lg border border-slate-200 px-3 text-[13px]" />
+          <select value={tenantId} onChange={(e) => setTenantId(e.target.value)} className="h-10 rounded-lg border border-slate-200 px-3 text-[13px]">
+            <option value="">Unassigned (Pool)</option>
+            {companies.map((c) => (
+              <option key={c.id} value={c.id}>{c.tenant_code} — {c.name}</option>
+            ))}
+          </select>
+        </div>
+        <button type="submit" className="px-5 h-10 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold">
+          Register &amp; Authorize Device
+        </button>
+      </form>
+
+      <div className="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
+        <table className="w-full text-[13px] text-left">
+          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+            <tr>
+              <th className="px-4 py-2.5">Serial / Device</th>
+              <th className="px-4 py-2.5">Assigned Company</th>
+              <th className="px-4 py-2.5">Auth Status</th>
+              <th className="px-4 py-2.5">Sync / Heartbeat</th>
+              <th className="px-4 py-2.5 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200">
+            {devices.map((d) => (
+              <tr key={d.id}>
+                <td className="px-4 py-3">
+                  <div className="font-mono font-bold text-slate-900">{d.serial_number}</div>
+                  <div className="text-xs text-slate-500">{d.device_name} · {d.manufacturer}</div>
+                </td>
+                <td className="px-4 py-3">
+                  <select
+                    value={d.tenant_id ?? ""}
+                    onChange={(e) => actOnDevice(d.id, "transfer", e.target.value)}
+                    className="h-8 rounded border border-slate-200 px-2 text-xs"
+                  >
+                    <option value="">Unassigned</option>
+                    {companies.map((c) => (
+                      <option key={c.id} value={c.id}>{c.tenant_code} — {c.name}</option>
+                    ))}
+                  </select>
+                </td>
+                <td className="px-4 py-3">
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-semibold capitalize ${d.auth_status === "authorized" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
+                    {d.auth_status}
+                  </span>
+                </td>
+                <td className="px-4 py-3 text-xs font-mono text-slate-600">
+                  {d.sync_status} · {d.last_heartbeat_at ? d.last_heartbeat_at.slice(0, 16).replace("T", " ") : "Never"}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  {d.auth_status === "authorized" ? (
+                    <button type="button" onClick={() => actOnDevice(d.id, "revoke")} className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold">
+                      Revoke
+                    </button>
+                  ) : (
+                    <button type="button" onClick={() => actOnDevice(d.id, "authorize")} className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">
+                      Reauthorize
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2.5">
+        <h2 className="font-bold text-[14px]">Device Sync &amp; Integration Logs</h2>
+        {syncLogs.length === 0 && <p className="text-xs text-slate-500">No device sync logs recorded yet.</p>}
+        {syncLogs.slice(0, 12).map((l) => (
+          <div key={l.id} className="flex justify-between text-xs border-b border-slate-100 pb-1.5">
+            <span><strong className="font-mono">{l.serial_number}</strong> · {l.event_type} ({l.records_processed} events)</span>
+            <span className={l.status === "ok" ? "text-emerald-700 font-semibold" : "text-rose-700 font-semibold"}>
+              {l.error_message ?? l.status}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

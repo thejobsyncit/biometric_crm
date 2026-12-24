@@ -1,5 +1,6 @@
 // src/lib/db/d1.ts
-// Cloudflare D1 helper: supports both native Workers D1 binding and D1 HTTP API (for local `next dev`).
+// Cloudflare D1 helper: automatically uses native Workers `env.DB` binding on Cloudflare Workers,
+// and falls back to the Cloudflare D1 REST API during local Node.js `next dev`.
 
 export type D1Param = string | number | boolean | null;
 
@@ -34,14 +35,27 @@ interface CloudflareD1ApiResponse<T> {
   result?: Array<D1QueryResult<T>>;
 }
 
+async function resolveWorkersD1Binding(): Promise<D1Binding | undefined> {
+  try {
+    // Dynamic specifier prevents Next.js Node.js bundler from failing on `cloudflare:workers`
+    const modName = "cloudflare:workers";
+    const mod = (await import(/* webpackIgnore: true */ modName)) as {
+      env?: { DB?: D1Binding };
+    };
+    return mod?.env?.DB;
+  } catch {
+    return undefined;
+  }
+}
+
 function getD1ApiConfig() {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const databaseId = process.env.CLOUDFLARE_D1_DATABASE_ID;
-  const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+  const apiToken = process.env.CLOUDFLARE_D1_API_TOKEN || process.env.CLOUDFLARE_API_TOKEN;
 
   if (!accountId || !databaseId || !apiToken) {
     throw new Error(
-      "Missing Cloudflare D1 config. Set CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, and CLOUDFLARE_API_TOKEN in .env.local."
+      "Missing Cloudflare D1 config. Bind `DB` in cloudflare.config.ts or set CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, and CLOUDFLARE_D1_API_TOKEN in .env.local."
     );
   }
 
@@ -50,24 +64,28 @@ function getD1ApiConfig() {
 
 export function isD1Configured(binding?: D1Binding): boolean {
   if (binding) return true;
+  if (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") {
+    return true;
+  }
   return Boolean(
     process.env.CLOUDFLARE_ACCOUNT_ID &&
       process.env.CLOUDFLARE_D1_DATABASE_ID &&
-      process.env.CLOUDFLARE_API_TOKEN
+      (process.env.CLOUDFLARE_D1_API_TOKEN || process.env.CLOUDFLARE_API_TOKEN)
   );
 }
 
 /**
  * Executes a parameterized SQL statement on Cloudflare D1.
- * Pass `binding` when running inside a Cloudflare Worker; omit to use the D1 REST API from Node/Next.js.
+ * Automatically uses native Workers `env.DB` binding when deployed on Cloudflare Workers.
  */
 export async function d1Query<T = Record<string, unknown>>(
   sql: string,
   params: D1Param[] = [],
   binding?: D1Binding
 ): Promise<D1QueryResult<T>> {
-  if (binding) {
-    return binding.prepare(sql).bind(...params).all<T>();
+  const activeBinding = binding ?? (await resolveWorkersD1Binding());
+  if (activeBinding) {
+    return activeBinding.prepare(sql).bind(...params).all<T>();
   }
 
   const { accountId, databaseId, apiToken } = getD1ApiConfig();
