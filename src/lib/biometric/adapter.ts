@@ -1,6 +1,6 @@
 // src/lib/biometric/adapter.ts
 // Modular vendor-agnostic biometric hardware adapter layer.
-// Does not assume a specific manufacturer SDK; new hardware protocols register a normalizer here.
+// Supports Generic JSON, ZKTeco/eSSL ADMS, BioTime, Hikvision ISAPI, Matrix, Dahua, Anviz, Suprema, and custom bridges.
 
 export type VerifyMode =
   | "rfid"
@@ -34,32 +34,161 @@ const VALID_VERIFY_MODES = new Set<VerifyMode>([
   "unknown",
 ]);
 
-function normalizeVerifyMode(val: unknown): VerifyMode {
-  const str = String(val ?? "unknown").toLowerCase() as VerifyMode;
-  return VALID_VERIFY_MODES.has(str) ? str : "unknown";
+const ZK_VERIFY_MAP: Record<string, VerifyMode> = {
+  "0": "pin",
+  "1": "fingerprint",
+  "2": "fingerprint",
+  "3": "pin",
+  "4": "rfid",
+  "15": "face",
+  "25": "palm",
+};
+
+const VERIFY_ALIASES: Record<string, VerifyMode> = {
+  fp: "fingerprint",
+  finger: "fingerprint",
+  fingerprint: "fingerprint",
+  fprint: "fingerprint",
+  face: "face",
+  faceid: "face",
+  face_id: "face",
+  facial: "face",
+  rfid: "rfid",
+  card: "rfid",
+  icard: "rfid",
+  proximity: "rfid",
+  mifare: "rfid",
+  palm: "palm",
+  vein: "palm",
+  pin: "pin",
+  pwd: "pin",
+  password: "pin",
+  passcode: "pin",
+  web: "web_crm",
+  web_crm: "web_crm",
+  mobile: "web_crm",
+  app: "web_crm",
+};
+
+export function normalizeVerifyMode(val: unknown): VerifyMode {
+  const str = String(val ?? "unknown").trim().toLowerCase();
+  if (ZK_VERIFY_MAP[str]) return ZK_VERIFY_MAP[str];
+  if (VERIFY_ALIASES[str]) return VERIFY_ALIASES[str];
+  return VALID_VERIFY_MODES.has(str as VerifyMode) ? (str as VerifyMode) : "unknown";
+}
+
+function normalizeStatusCode(val: unknown): number {
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  const str = String(val ?? "0").trim().toLowerCase();
+  if (/^\d+$/.test(str)) return Number(str);
+  if (str.includes("out") && str.includes("break")) return 2;
+  if (str.includes("in") && str.includes("break")) return 3;
+  if (str === "checkout" || str === "check_out" || str === "out") return 1;
+  return 0;
+}
+
+function parseTimestamp(rawTs: unknown): Date | null {
+  if (rawTs === null || rawTs === undefined || rawTs === "") return null;
+
+  if (typeof rawTs === "number" && Number.isFinite(rawTs)) {
+    const ms = rawTs < 1e12 ? rawTs * 1000 : rawTs;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  const str = String(rawTs).trim();
+  if (/^\d{10,13}$/.test(str)) {
+    const num = Number(str);
+    const ms = str.length <= 10 ? num * 1000 : num;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  const normalized = str.includes(" ") && !str.includes("T") ? str.replace(" ", "T") : str;
+  const isoCandidate =
+    normalized.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(normalized)
+      ? normalized
+      : `${normalized}Z`;
+  const d = new Date(isoCandidate);
+  if (!Number.isNaN(d.getTime())) return d;
+
+  const fallback = new Date(str);
+  return Number.isNaN(fallback.getTime()) ? null : fallback;
 }
 
 const genericAdapter: BiometricVendorAdapter = {
   manufacturer: "generic",
   normalize(raw) {
+    const nested =
+      raw.AccessControllerEvent && typeof raw.AccessControllerEvent === "object"
+        ? (raw.AccessControllerEvent as Record<string, unknown>)
+        : null;
+
     const deviceUserId = String(
-      raw.deviceUserId ?? raw.device_user_id ?? raw.pin ?? raw.userId ?? ""
+      raw.deviceUserId ??
+        raw.device_user_id ??
+        raw.emp_code ??
+        raw.empCode ??
+        raw.employeeNoString ??
+        raw.employeeNo ??
+        raw.pin ??
+        raw.PIN ??
+        raw.userId ??
+        raw.UserID ??
+        raw.user_id ??
+        raw.badgeNumber ??
+        raw.cardNo ??
+        raw.card_no ??
+        nested?.employeeNoString ??
+        nested?.employeeNo ??
+        nested?.cardNo ??
+        ""
     ).trim();
-    const capturedAtRaw = raw.capturedAt ?? raw.captured_at ?? raw.timestamp;
+
+    const capturedAtRaw =
+      raw.capturedAt ??
+      raw.captured_at ??
+      raw.timestamp ??
+      raw.punch_time ??
+      raw.punchTime ??
+      raw.dateTime ??
+      raw.eventTime ??
+      raw.EventTime ??
+      raw.logTime ??
+      raw.LogDate ??
+      raw.time;
+
     if (!deviceUserId || !capturedAtRaw) return null;
 
-    const parsedDate = new Date(String(capturedAtRaw));
-    if (Number.isNaN(parsedDate.getTime())) return null;
+    const parsedDate = parseTimestamp(capturedAtRaw);
+    if (!parsedDate) return null;
 
-    const statusCode = Number(
-      raw.hardwareStatusCode ?? raw.hardware_status_code ?? raw.status ?? 0
-    );
+    const verifyRaw =
+      raw.verifyMode ??
+      raw.verify_mode ??
+      raw.verify_type ??
+      raw.verifyType ??
+      raw.VerifyType ??
+      raw.authType ??
+      raw.mode ??
+      raw.currentVerifyMode ??
+      nested?.currentVerifyMode;
+
+    const statusRaw =
+      raw.hardwareStatusCode ??
+      raw.hardware_status_code ??
+      raw.punch_state ??
+      raw.punchState ??
+      raw.attendanceStatus ??
+      raw.status ??
+      raw.eventType ??
+      0;
 
     return {
       deviceUserId,
       capturedAt: parsedDate.toISOString(),
-      verifyMode: normalizeVerifyMode(raw.verifyMode ?? raw.verify_mode),
-      hardwareStatusCode: Number.isFinite(statusCode) ? statusCode : 0,
+      verifyMode: normalizeVerifyMode(verifyRaw),
+      hardwareStatusCode: normalizeStatusCode(statusRaw),
       rawPayload: raw,
     };
   },
@@ -82,17 +211,8 @@ export function normalizeBiometricEvent(
   return adapter.normalize(raw);
 }
 
-const ZK_VERIFY_MAP: Record<string, VerifyMode> = {
-  "0": "pin",
-  "1": "fingerprint",
-  "3": "pin",
-  "4": "rfid",
-  "15": "face",
-  "25": "palm",
-};
-
 /**
- * Parses ZKTeco / eSSL ADMS tab-separated ATTLOG push body:
+ * Parses ZKTeco / eSSL ADMS tab-separated ATTLOG or comma-separated text body:
  *   <PIN>\t<YYYY-MM-DD HH:mm:ss>\t<Status>\t<Verify>\t<WorkCode>
  */
 export function parseZktecoAttlogBody(bodyText: string): NormalizedPunchEvent[] {
@@ -100,35 +220,43 @@ export function parseZktecoAttlogBody(bodyText: string): NormalizedPunchEvent[] 
   for (const rawLine of bodyText.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    const cols = line.split("\t");
+    const cols = line.includes("\t") ? line.split("\t") : line.split(",");
     if (cols.length < 2) continue;
 
     const pin = cols[0].trim();
-    const rawTs = cols[1].trim().replace(" ", "T");
-    const isoCandidate = rawTs.endsWith("Z") || rawTs.includes("+") ? rawTs : `${rawTs}Z`;
-    const parsed = new Date(isoCandidate);
-    if (!pin || Number.isNaN(parsed.getTime())) continue;
+    const parsed = parseTimestamp(cols[1].trim());
+    if (!pin || !parsed) continue;
 
-    const statusCode = Number(cols[2] ?? 0);
-    const verifyCode = String(cols[3] ?? "").trim();
+    const statusCode = normalizeStatusCode(cols[2] ?? 0);
+    const verifyCode = cols[3] ?? "";
 
     events.push({
       deviceUserId: pin,
       capturedAt: parsed.toISOString(),
-      verifyMode: ZK_VERIFY_MAP[verifyCode] ?? "unknown",
-      hardwareStatusCode: Number.isFinite(statusCode) ? statusCode : 0,
+      verifyMode: normalizeVerifyMode(verifyCode),
+      hardwareStatusCode: statusCode,
       rawPayload: { protocol: "zkteco_adms", line },
     });
   }
   return events;
 }
 
-registerBiometricAdapter({
-  manufacturer: "zkteco_adms",
-  normalize: genericAdapter.normalize,
-});
-registerBiometricAdapter({
-  manufacturer: "essl",
-  normalize: genericAdapter.normalize,
-});
-
+for (const vendor of [
+  "zkteco",
+  "zkteco_adms",
+  "essl",
+  "biotime",
+  "hikvision",
+  "dahua",
+  "matrix",
+  "anviz",
+  "realtime",
+  "mantra",
+  "morpho",
+  "suprema",
+]) {
+  registerBiometricAdapter({
+    manufacturer: vendor,
+    normalize: genericAdapter.normalize,
+  });
+}

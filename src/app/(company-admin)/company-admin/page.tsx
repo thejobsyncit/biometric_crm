@@ -58,8 +58,10 @@ export default function CompanySuperAdminPage() {
   const [desigTitle, setDesigTitle] = useState("");
   const [staffName, setStaffName] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
+  const [staffPassword, setStaffPassword] = useState("Welcome@123");
   const [staffRole, setStaffRole] = useState<"hr_admin" | "manager" | "employee">("hr_admin");
   const [staffDeptId, setStaffDeptId] = useState("");
+  const [staffSearch, setStaffSearch] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [graceMins, setGraceMins] = useState(15);
   const [reqLimit, setReqLimit] = useState("");
@@ -174,6 +176,7 @@ export default function CompanySuperAdminPage() {
         action: "create_staff",
         fullName: staffName,
         email: staffEmail,
+        tempPassword: staffPassword.trim() || "Welcome@123",
         role: staffRole,
         departmentId: staffDeptId || undefined,
       }),
@@ -182,6 +185,7 @@ export default function CompanySuperAdminPage() {
     if (res.ok) {
       setStaffName("");
       setStaffEmail("");
+      setStaffPassword("Welcome@123");
       setNotice(`Created ${staffRole}: ${json.employeeCode} (Temp Password: ${json.tempPassword})`);
       load();
     } else {
@@ -369,6 +373,14 @@ export default function CompanySuperAdminPage() {
               placeholder="Work Email"
               className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]"
             />
+            <input
+              required
+              type="text"
+              value={staffPassword}
+              onChange={(e) => setStaffPassword(e.target.value)}
+              placeholder="Temporary Password (e.g. Welcome@123)"
+              className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px] font-mono"
+            />
             <select
               value={staffRole}
               onChange={(e) => setStaffRole(e.target.value as "hr_admin" | "manager" | "employee")}
@@ -396,6 +408,31 @@ export default function CompanySuperAdminPage() {
           </form>
 
           <div className="lg:col-span-2 rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2">
+              <input
+                type="search"
+                value={staffSearch}
+                onChange={(e) => setStaffSearch(e.target.value)}
+                placeholder="Search by code, name, email, role, or department..."
+                className="w-full sm:w-80 h-9 rounded-lg border border-[#E2E8F0] bg-white px-3 text-[13px] text-[#1E293B] placeholder:text-[#64748B] focus:border-[#057B95] focus:outline-none"
+              />
+              <span className="text-[12px] font-medium text-[#64748B] tabular-nums">
+                {
+                  data.employees.filter((e) => {
+                    const q = staffSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      e.employee_code.toLowerCase().includes(q) ||
+                      e.full_name.toLowerCase().includes(q) ||
+                      e.email.toLowerCase().includes(q) ||
+                      e.role.toLowerCase().includes(q) ||
+                      (e.department ?? "").toLowerCase().includes(q)
+                    );
+                  }).length
+                }{" "}
+                of {data.employees.length} shown
+              </span>
+            </div>
             <table className="w-full text-[13px] text-left">
               <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
                 <tr>
@@ -407,7 +444,19 @@ export default function CompanySuperAdminPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {data.employees.map((e) => (
+                {data.employees
+                  .filter((e) => {
+                    const q = staffSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      e.employee_code.toLowerCase().includes(q) ||
+                      e.full_name.toLowerCase().includes(q) ||
+                      e.email.toLowerCase().includes(q) ||
+                      e.role.toLowerCase().includes(q) ||
+                      (e.department ?? "").toLowerCase().includes(q)
+                    );
+                  })
+                  .map((e) => (
                   <tr key={e.id}>
                     <td className="px-4 py-2.5 font-mono font-semibold">{e.employee_code}</td>
                     <td className="px-4 py-2.5">

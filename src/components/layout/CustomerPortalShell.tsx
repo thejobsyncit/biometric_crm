@@ -64,8 +64,15 @@ export function CustomerPortalShell({
         <div className="h-full rounded-[20px] bg-[linear-gradient(155deg,#071F45_0%,#054F6B_45%,#063D60_100%)] p-5 text-white flex flex-col justify-between shadow-sm">
           <div>
             <div className="pb-4 border-b border-white/15">
-              <div className="flex items-center justify-between">
-                <span className="text-lg font-bold tracking-tight">GoJobSync</span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <img
+                    src="/gjs-icon.ico"
+                    alt="GoJobSync"
+                    className="h-8 w-8 shrink-0 rounded-lg object-contain"
+                  />
+                  <span className="text-lg font-bold tracking-tight">GoJobSync</span>
+                </div>
                 <span className="rounded bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider">
                   Customer CRM
                 </span>

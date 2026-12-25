@@ -15,6 +15,7 @@ let mainWindow = null;
 function createWindow() {
   mainWindow = new BrowserWindow({
     title: "GoJobSync Provider Admin Portal",
+    icon: path.join(__dirname, "icon.ico"),
     width: 1280,
     height: 760,
     minWidth: 1024,

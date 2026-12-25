@@ -100,24 +100,11 @@ export function RoleSidebarShell({
           <div className="relative z-10">
             {/* Brand Header */}
             <Link href={homeHref} className="flex items-center gap-3 pb-5 border-b border-white/15">
-              <div className="w-9 h-9 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-                <svg className="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M13.5 5.5H8.5C6.29086 5.5 4.5 7.29086 4.5 9.5C4.5 11.7091 6.29086 13.5 8.5 13.5H11.5"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M10.5 18.5H15.5C17.7091 18.5 19.5 16.7091 19.5 14.5C19.5 12.2909 17.7091 10.5 15.5 10.5H12.5"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                  />
-                  <circle cx="15.5" cy="6.5" r="1.5" fill="currentColor" />
-                  <circle cx="8.5" cy="17.5" r="1.5" fill="currentColor" />
-                </svg>
-              </div>
+              <img
+                src="/gjs-icon.ico"
+                alt="GoJobSync"
+                className="w-9 h-9 rounded-lg object-contain shrink-0"
+              />
               <div className="flex items-center gap-2">
                 <span
                   className="font-bold text-[19px] leading-none tracking-tight text-white"

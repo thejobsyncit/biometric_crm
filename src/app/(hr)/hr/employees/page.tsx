@@ -5,6 +5,7 @@ import { EmployeeRecord, getNextEmployeeCode, INITIAL_EMPLOYEES, UserRole } from
 
 export default function HrEmployeesProvisioningPage() {
   const [employees, setEmployees] = useState<EmployeeRecord[]>(INITIAL_EMPLOYEES);
+  const [serverNextCode, setServerNextCode] = useState<string | null>(null);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [department, setDepartment] = useState('Production Line A');
@@ -19,11 +20,12 @@ export default function HrEmployeesProvisioningPage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (Array.isArray(data?.employees)) setEmployees(data.employees);
+        if (typeof data?.nextAutoCode === 'string') setServerNextCode(data.nextAutoCode);
       })
       .catch(() => {});
   }, []);
 
-  const nextAutoCode = getNextEmployeeCode(employees);
+  const nextAutoCode = serverNextCode ?? getNextEmployeeCode(employees);
 
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,7 +52,16 @@ export default function HrEmployeesProvisioningPage() {
       return;
     }
 
-    if (Array.isArray(data.employees)) setEmployees(data.employees);
+    if (Array.isArray(data.employees)) {
+      setEmployees(data.employees);
+      const refreshRes = await fetch('/api/employees');
+      if (refreshRes.ok) {
+        const refreshData = await refreshRes.json();
+        if (typeof refreshData?.nextAutoCode === 'string') {
+          setServerNextCode(refreshData.nextAutoCode);
+        }
+      }
+    }
     setCreatedNotice(
       `Issued ${data.employee.employeeCode} (${data.employee.fullName}) • Temp password: ${data.tempPassword}`
     );

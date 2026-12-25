@@ -38,6 +38,7 @@ export default function ProviderDeviceManagementPage() {
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [syncLogs, setSyncLogs] = useState<SyncLogRow[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [issuedToken, setIssuedToken] = useState<string | null>(null);
 
   const [serialNumber, setSerialNumber] = useState("");
   const [deviceName, setDeviceName] = useState("");
@@ -80,20 +81,33 @@ export default function ProviderDeviceManagementPage() {
       setSerialNumber("");
       setDeviceName("");
       setLocationLabel("");
+      setIssuedToken(json.deviceToken ?? null);
       setNotice(`Device ${json.serialNumber} authorized! Save Device Auth Token (shown once): ${json.deviceToken}`);
       load();
     } else {
+      setIssuedToken(null);
       setNotice(json.error ?? "Failed to register device.");
     }
   }
 
-  async function actOnDevice(id: string, action: "authorize" | "revoke" | "transfer", targetTenantId?: string) {
-    await fetch("/api/provider/devices", {
+  async function actOnDevice(
+    id: string,
+    action: "authorize" | "revoke" | "transfer" | "rotate_token",
+    targetTenantId?: string
+  ) {
+    const res = await fetch("/api/provider/devices", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, action, tenantId: targetTenantId ?? null }),
     });
-    setNotice(`Device ${action}d successfully.`);
+    const json = (await res.json().catch(() => ({}))) as { deviceToken?: string; error?: string };
+    if (res.ok && json.deviceToken) {
+      setIssuedToken(json.deviceToken);
+      setNotice(`New Device Auth Token generated (shown once): ${json.deviceToken}`);
+    } else {
+      setIssuedToken(null);
+      setNotice(res.ok ? `Device ${action}d successfully.` : (json.error ?? "Action failed."));
+    }
     load();
   }
 
@@ -107,8 +121,17 @@ export default function ProviderDeviceManagementPage() {
       </div>
 
       {notice && (
-        <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-[13px] font-medium text-[#071F45] break-all">
-          {notice}
+        <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-[13px] font-medium text-[#071F45] break-all flex flex-wrap items-center justify-between gap-2">
+          <span>{notice}</span>
+          {issuedToken && (
+            <button
+              type="button"
+              onClick={() => navigator.clipboard?.writeText(issuedToken)}
+              className="px-2.5 py-1 rounded-md bg-[#057B95] text-white text-[12px] font-semibold shrink-0"
+            >
+              Copy Token
+            </button>
+          )}
         </div>
       )}
 
@@ -169,7 +192,14 @@ export default function ProviderDeviceManagementPage() {
                 <td className="px-4 py-3 text-xs font-mono text-slate-600">
                   {d.sync_status} · {d.last_heartbeat_at ? d.last_heartbeat_at.slice(0, 16).replace("T", " ") : "Never"}
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="px-4 py-3 text-right space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => actOnDevice(d.id, "rotate_token")}
+                    className="px-2.5 py-1 rounded bg-sky-50 text-[#057B95] border border-sky-200 text-xs font-semibold"
+                  >
+                    New Token
+                  </button>
                   {d.auth_status === "authorized" ? (
                     <button type="button" onClick={() => actOnDevice(d.id, "revoke")} className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold">
                       Revoke

@@ -77,13 +77,11 @@ export default function ProviderLoginPage() {
 
         <header className="relative z-10 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/25 bg-white/15">
-              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M13.5 5.5H8.5A4 4 0 0 0 8.5 13.5h3M10.5 18.5h5a4 4 0 0 0 0-8h-3" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-                <circle cx="15.5" cy="6.5" r="1.5" fill="currentColor" />
-                <circle cx="8.5" cy="17.5" r="1.5" fill="currentColor" />
-              </svg>
-            </div>
+            <img
+              src="/gjs-icon.ico"
+              alt="GoJobSync"
+              className="h-9 w-9 shrink-0 rounded-lg object-contain"
+            />
             <div className="flex items-center gap-2">
               <span className="text-xl font-bold tracking-tight">GoJobSync</span>
               <span className="rounded-md border border-white/25 bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider">

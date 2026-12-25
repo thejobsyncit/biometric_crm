@@ -104,9 +104,11 @@ export default function CustomerLoginPage() {
 
         <header className="relative z-10 flex items-center">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/25 bg-white/15 font-bold text-sm">
-              GJ
-            </div>
+            <img
+              src="/gjs-icon.ico"
+              alt="GoJobSync"
+              className="h-9 w-9 shrink-0 rounded-lg object-contain"
+            />
             <div className="flex items-center gap-2">
               <span className="text-xl font-bold tracking-tight">GoJobSync</span>
               <span className="rounded-md border border-white/25 bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider">

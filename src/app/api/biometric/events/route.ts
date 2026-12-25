@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyPassword } from "@/lib/auth/password";
-import { normalizeBiometricEvent } from "@/lib/biometric/adapter";
+import { normalizeBiometricEvent, parseZktecoAttlogBody } from "@/lib/biometric/adapter";
 import { d1First, d1Run } from "@/lib/db/d1";
 
 interface DeviceAuthRow {
@@ -14,24 +14,32 @@ interface DeviceAuthRow {
 }
 
 export async function POST(request: Request) {
-  const serial = (request.headers.get("x-device-serial") ?? "").trim();
-  const token = (request.headers.get("x-device-token") ?? "").trim();
+  const url = new URL(request.url);
+  const serial = (request.headers.get("x-device-serial") ?? url.searchParams.get("SN") ?? "").trim();
+  const token = (request.headers.get("x-device-token") ?? url.searchParams.get("token") ?? "").trim();
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
 
-  let body: {
-    serialNumber?: string;
-    deviceToken?: string;
-    event?: Record<string, unknown>;
-    events?: Record<string, unknown>[];
-  };
+  let body: Record<string, unknown> = {};
+  let textEvents: Record<string, unknown>[] = [];
 
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  if (contentType.includes("text/plain") || contentType.includes("text/csv")) {
+    const rawText = await request.text();
+    textEvents = parseZktecoAttlogBody(rawText).map((ev) => ({ ...ev }));
+  } else {
+    try {
+      const parsed = await request.json();
+      if (Array.isArray(parsed)) {
+        body = { events: parsed };
+      } else if (parsed && typeof parsed === "object") {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    }
   }
 
-  const deviceSerial = serial || (body.serialNumber ?? "").trim();
-  const deviceToken = token || (body.deviceToken ?? "").trim();
+  const deviceSerial = serial || String(body.serialNumber ?? body.sn ?? "").trim();
+  const deviceToken = token || String(body.deviceToken ?? body.token ?? "").trim();
 
   if (!deviceSerial || !deviceToken) {
     return NextResponse.json(
@@ -71,11 +79,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid device credentials." }, { status: 401 });
   }
 
-  const rawEvents = Array.isArray(body.events)
-    ? body.events
-    : body.event
-      ? [body.event]
-      : [];
+  const rawEvents: Record<string, unknown>[] =
+    textEvents.length > 0
+      ? textEvents
+      : Array.isArray(body.events)
+        ? (body.events as Record<string, unknown>[])
+        : Array.isArray(body.data)
+          ? (body.data as Record<string, unknown>[])
+          : Array.isArray(body.records)
+            ? (body.records as Record<string, unknown>[])
+            : Array.isArray(body.logs)
+              ? (body.logs as Record<string, unknown>[])
+              : body.event && typeof body.event === "object"
+                ? [body.event as Record<string, unknown>]
+                : Object.keys(body).length > 0
+                  ? [body]
+                  : [];
 
   if (rawEvents.length === 0) {
     return NextResponse.json({ error: "No biometric events provided." }, { status: 400 });

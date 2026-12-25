@@ -119,7 +119,7 @@ export async function PATCH(request: Request) {
 
   let body: {
     id?: string;
-    action?: "authorize" | "revoke" | "transfer";
+    action?: "authorize" | "revoke" | "transfer" | "rotate_token";
     tenantId?: string | null;
   };
   try {
@@ -131,6 +131,8 @@ export async function PATCH(request: Request) {
   if (!body.id || !body.action) {
     return NextResponse.json({ error: "Device id and action are required." }, { status: 400 });
   }
+
+  let newRawToken: string | undefined;
 
   if (body.action === "revoke") {
     await d1Run(
@@ -149,6 +151,15 @@ export async function PATCH(request: Request) {
        WHERE id = ?`,
       [body.tenantId || null, body.id]
     );
+  } else if (body.action === "rotate_token") {
+    newRawToken = `bio_${crypto.randomUUID().replace(/-/g, "")}`;
+    const tokenHash = await hashPassword(newRawToken);
+    await d1Run(
+      `UPDATE biometric_devices
+       SET device_token_hash = ?, auth_status = 'authorized', is_active = 1
+       WHERE id = ?`,
+      [tokenHash, body.id]
+    );
   }
 
   await logAudit({
@@ -161,5 +172,5 @@ export async function PATCH(request: Request) {
     newValues: { action: body.action, tenantId: body.tenantId ?? null },
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, ...(newRawToken ? { deviceToken: newRawToken } : {}) });
 }

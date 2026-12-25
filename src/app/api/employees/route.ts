@@ -62,11 +62,30 @@ async function listTenantEmployees(tenantId: string): Promise<EmployeeRecord[]> 
   }));
 }
 
+function computeTenantNextCode(
+  employees: Pick<EmployeeRecord, "employeeCode">[],
+  prefix: string
+): string {
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`^${escaped}-(\\d+)$`, "i");
+  let maxNum = 100;
+  for (const emp of employees) {
+    const match = re.exec(emp.employeeCode.trim());
+    if (match) {
+      const n = Number.parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `${prefix}-${String(maxNum + 1).padStart(4, "0")}`;
+}
+
 export async function GET() {
   const auth = await requireCustomerAuth(["hr_admin", "super_admin"]);
   if ("error" in auth) return auth.error;
   const employees = await listTenantEmployees(auth.session.tenantId);
-  return NextResponse.json({ employees });
+  const prefix = auth.session.tenantCode.slice(0, 3).toUpperCase() || "EMP";
+  const nextAutoCode = computeTenantNextCode(employees, prefix);
+  return NextResponse.json({ employees, nextAutoCode });
 }
 
 export async function POST(request: Request) {
@@ -120,22 +139,27 @@ export async function POST(request: Request) {
   }
 
   const tempPassword = (body.tempPassword ?? "").trim() || "Welcome@123";
-  const countRow = await d1First<{ cnt: number }>(
-    `SELECT COUNT(*) AS cnt FROM employees WHERE tenant_id = ?`,
+  const existingCodes = await d1All<{ employee_code: string }>(
+    `SELECT employee_code FROM employees WHERE tenant_id = ?`,
     [session.tenantId]
   );
-  const nextAutoCode = `${session.tenantCode.slice(0, 3)}-${String((countRow?.cnt ?? 0) + 101).padStart(4, "0")}`;
+  const prefix = session.tenantCode.slice(0, 3).toUpperCase() || "EMP";
+  const nextAutoCode = computeTenantNextCode(
+    existingCodes.map((r) => ({ employeeCode: r.employee_code })),
+    prefix
+  );
   const employeeCode = (body.employeeCode ?? "").trim().toUpperCase() || nextAutoCode;
 
-  const dup = await d1First<{ id: string }>(
-    `SELECT id FROM employees WHERE LOWER(employee_code) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1`,
+  const dup = await d1First<{ employee_code: string; email: string }>(
+    `SELECT employee_code, email FROM employees WHERE LOWER(employee_code) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1`,
     [employeeCode, email]
   );
   if (dup) {
-    return NextResponse.json(
-      { error: `Employee ID ${employeeCode} or email ${email} already exists.` },
-      { status: 409 }
-    );
+    const reason =
+      dup.email.toLowerCase() === email
+        ? `Work email ${email} already exists.`
+        : `Employee ID ${employeeCode} already exists.`;
+    return NextResponse.json({ error: reason }, { status: 409 });
   }
 
   const id = `emp-${crypto.randomUUID().slice(0, 8)}`;
