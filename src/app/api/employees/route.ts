@@ -1,20 +1,86 @@
-import { NextResponse } from 'next/server';
-import { getCurrentSessionUser } from '@/lib/auth/server-auth';
-import { EmployeeRecord, getNextEmployeeCode, UserRole } from '@/lib/crm-types';
-import { readCrmStore, updateCrmStore } from '@/lib/db/crm-store';
+import { NextResponse } from "next/server";
+import { logAudit, requireCustomerAuth } from "@/lib/auth/guards";
+import { hashPassword } from "@/lib/auth/password";
+import type { EmployeeRecord, UserRole } from "@/lib/crm-types";
+import { d1All, d1First, d1Run } from "@/lib/db/d1";
+import { checkEmployeeCapacity, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
+import {
+  computeCtcBreakdown,
+  createDefaultStructure,
+  DEFAULT_GRACE_MINS,
+  DEFAULT_SHIFT_END,
+  DEFAULT_SHIFT_START,
+  round2,
+} from "@/lib/payroll/engine";
+
+interface D1EmployeeRow {
+  id: string;
+  employee_code: string;
+  full_name: string;
+  email: string;
+  department: string | null;
+  department_id: string | null;
+  designation: string | null;
+  role: UserRole;
+  shift_name: string | null;
+  device_user_id: string | null;
+  is_active: number;
+  must_change_password: number;
+  created_by_code: string | null;
+}
+
+async function listTenantEmployees(tenantId: string): Promise<EmployeeRecord[]> {
+  const rows = await d1All<D1EmployeeRow>(
+    `SELECT
+       e.id, e.employee_code, e.full_name, e.email, e.department, e.department_id, e.designation,
+       e.role, s.name AS shift_name,
+       (SELECT m.device_user_id FROM employee_device_mappings m
+        WHERE m.employee_id = e.id AND m.tenant_id = e.tenant_id AND m.effective_to IS NULL
+        ORDER BY m.created_at DESC LIMIT 1) AS device_user_id,
+       e.is_active, e.must_change_password,
+       c.employee_code AS created_by_code
+     FROM employees e
+     LEFT JOIN shifts s ON s.id = e.shift_id
+     LEFT JOIN employees c ON c.id = e.created_by
+     WHERE e.tenant_id = ?
+     ORDER BY e.created_at DESC`,
+    [tenantId]
+  );
+
+  return rows.map((r) => ({
+    id: r.id,
+    employeeCode: r.employee_code,
+    fullName: r.full_name,
+    email: r.email,
+    department: r.department ?? "Operations",
+    role: r.role,
+    shiftName: r.shift_name ?? "General Shift (09:00 - 18:00)",
+    deviceUserId: r.device_user_id ?? null,
+    isActive: Boolean(r.is_active),
+    mustChangePassword: Boolean(r.must_change_password),
+    createdBy: r.created_by_code ?? "SYSTEM_BOOTSTRAP",
+  }));
+}
 
 export async function GET() {
-  const store = readCrmStore();
-  return NextResponse.json({ employees: store.employees });
+  const auth = await requireCustomerAuth(["hr_admin", "super_admin"]);
+  if ("error" in auth) return auth.error;
+  const employees = await listTenantEmployees(auth.session.tenantId);
+  return NextResponse.json({ employees });
 }
 
 export async function POST(request: Request) {
-  const session = await getCurrentSessionUser();
+  const auth = await requireCustomerAuth(["hr_admin", "super_admin"]);
+  if ("error" in auth) return auth.error;
+  const { session } = auth;
+
   let body: {
     employeeCode?: string;
     fullName?: string;
     email?: string;
     department?: string;
+    departmentId?: string;
+    designation?: string;
     role?: UserRole;
     deviceUserId?: string | null;
     tempPassword?: string;
@@ -23,74 +89,214 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const fullName = (body.fullName ?? '').trim();
-  const email = (body.email ?? '').trim();
+  const fullName = (body.fullName ?? "").trim();
+  const email = (body.email ?? "").trim().toLowerCase();
   if (!fullName || !email) {
-    return NextResponse.json({ error: 'Full name and work email are required.' }, { status: 400 });
+    return NextResponse.json({ error: "Full name and work email are required." }, { status: 400 });
   }
 
-  const tempPassword = (body.tempPassword ?? '').trim() || 'Welcome@123';
+  // HR cannot elevate to super_admin
+  const requestedRole: UserRole = body.role ?? "employee";
+  if (session.role === "hr_admin" && requestedRole === "super_admin") {
+    return NextResponse.json(
+      { error: "Forbidden: HR Admin cannot create Company Super Admin accounts." },
+      { status: 403 }
+    );
+  }
 
-  const result = updateCrmStore((store) => {
-    const employeeCode = getNextEmployeeCode(store.employees);
+  // Enforce tenant employee capacity limit server-side (Section 7)
+  const capacity = await checkEmployeeCapacity(session.tenantId);
+  if (!capacity.allowed) {
+    return NextResponse.json(
+      {
+        error: `Employee capacity limit reached (${capacity.metrics.totalRegistered}/${capacity.metrics.maxEmployees}). Please request a capacity increase from the SaaS provider.`,
+        capacity: capacity.metrics,
+      },
+      { status: 403 }
+    );
+  }
 
-    if (store.employees.some((e) => e.employeeCode.toLowerCase() === employeeCode.toLowerCase())) {
-      return { error: `Employee ID ${employeeCode} already exists.` };
-    }
+  const tempPassword = (body.tempPassword ?? "").trim() || "Welcome@123";
+  const countRow = await d1First<{ cnt: number }>(
+    `SELECT COUNT(*) AS cnt FROM employees WHERE tenant_id = ?`,
+    [session.tenantId]
+  );
+  const nextAutoCode = `${session.tenantCode.slice(0, 3)}-${String((countRow?.cnt ?? 0) + 101).padStart(4, "0")}`;
+  const employeeCode = (body.employeeCode ?? "").trim().toUpperCase() || nextAutoCode;
 
-    const created: EmployeeRecord = {
-      id: `emp-${Date.now()}`,
+  const dup = await d1First<{ id: string }>(
+    `SELECT id FROM employees WHERE LOWER(employee_code) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1`,
+    [employeeCode, email]
+  );
+  if (dup) {
+    return NextResponse.json(
+      { error: `Employee ID ${employeeCode} or email ${email} already exists.` },
+      { status: 409 }
+    );
+  }
+
+  const id = `emp-${crypto.randomUUID().slice(0, 8)}`;
+  const passwordHash = await hashPassword(tempPassword);
+  const designation = (body.designation ?? "").trim() || "Associate";
+  const isAttendanceExempt = requestedRole === "super_admin" ? 1 : 0;
+
+  await d1Run(
+    `INSERT INTO employees (
+       id, tenant_id, employee_code, full_name, email, department, department_id, designation,
+       role, shift_id, shift_start, shift_end, grace_period_mins, is_attendance_exempt,
+       password_hash, must_change_password, is_active, created_by
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sh-general', ?, ?, ?, ?, ?, 1, 1, ?)`,
+    [
+      id,
+      session.tenantId,
       employeeCode,
       fullName,
       email,
-      department: (body.department ?? '').trim() || 'Production Line A',
-      role: body.role ?? 'employee',
-      shiftName: 'General Shift (09:00 - 18:00)',
-      deviceUserId: body.deviceUserId?.trim() || null,
-      isActive: true,
-      mustChangePassword: true,
-      createdBy: session?.employeeCode ?? 'EMP-0001',
-    };
+      (body.department ?? "").trim() || "Production & Operations",
+      body.departmentId || null,
+      designation,
+      requestedRole,
+      DEFAULT_SHIFT_START,
+      DEFAULT_SHIFT_END,
+      DEFAULT_GRACE_MINS,
+      isAttendanceExempt,
+      passwordHash,
+      session.id,
+    ]
+  );
 
-    store.employees = [created, ...store.employees];
-    store.passwords[employeeCode] = tempPassword;
-    return { employee: created, tempPassword, employees: store.employees };
-  });
+  // Automatic GoJobSync Payroll Enrollment (Intern ₹7,000 vs Full-Time ₹25,000 CTC)
+  const defStruct = createDefaultStructure(requestedRole, designation);
+  const defBreak = computeCtcBreakdown(defStruct);
+  await d1Run(
+    `INSERT OR IGNORE INTO payroll_profiles (
+       tenant_id, employee_id, pay_type, monthly_ctc, monthly_stipend,
+       basic_pct, hra_pct, medical_travel, pf_pct, enable_pf, enable_esi,
+       employee_lwf, employer_lwf, professional_tax, working_hours_per_day,
+       base_monthly_salary, hra, allowances, fixed_deductions, updated_by
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      session.tenantId,
+      id,
+      defStruct.payType,
+      defStruct.monthlyCtc,
+      defStruct.monthlyStipend,
+      defStruct.basicPct,
+      defStruct.hraPct,
+      defStruct.medicalTravel,
+      defStruct.pfPct,
+      defStruct.enablePf ? 1 : 0,
+      defStruct.enableEsi ? 1 : 0,
+      defStruct.employeeLwf,
+      defStruct.employerLwf,
+      defStruct.professionalTax,
+      defStruct.workingHoursPerDay,
+      defBreak.basicDa,
+      defBreak.hra,
+      round2(defBreak.medicalTravel + defBreak.specialAllowance),
+      defBreak.totalCompB,
+      session.id,
+    ]
+  );
 
-  if ('error' in result) {
-    return NextResponse.json({ error: result.error }, { status: 409 });
+  // Initialize default annual leave balances for the new employee
+  await d1Run(
+    `INSERT OR IGNORE INTO leave_balances (tenant_id, employee_id, leave_type_id, year, allocated_days, used_days)
+     SELECT ?, ?, id, 2026, annual_quota, 0 FROM leave_types WHERE tenant_id = ?`,
+    [session.tenantId, id, session.tenantId]
+  );
+
+  const deviceUserId = body.deviceUserId?.trim() || null;
+  if (deviceUserId) {
+    await d1Run(
+      `INSERT INTO employee_device_mappings (tenant_id, employee_id, device_id, device_user_id, assigned_by)
+       VALUES (?, ?, NULL, ?, ?)`,
+      [session.tenantId, id, deviceUserId, session.id]
+    );
   }
 
-  return NextResponse.json(result, { status: 201 });
+  await logAudit({
+    tenantId: session.tenantId,
+    actorScope: "customer",
+    actorId: session.id,
+    action: "CREATE_EMPLOYEE_ID",
+    entityType: "employee",
+    entityId: id,
+    newValues: { employeeCode, email, role: requestedRole },
+  });
+
+  await syncEmployeeUsageEvent({
+    tenantId: session.tenantId,
+    eventType: "employee_created",
+    employeeId: id,
+    actorId: session.id,
+  });
+
+  if (deviceUserId) {
+    await syncEmployeeUsageEvent({
+      tenantId: session.tenantId,
+      eventType: "biometric_enrolled",
+      employeeId: id,
+      actorId: session.id,
+    });
+  }
+
+  const employees = await listTenantEmployees(session.tenantId);
+  const created = employees.find((e) => e.id === id);
+  return NextResponse.json({ employee: created, tempPassword, employees }, { status: 201 });
 }
 
 export async function PATCH(request: Request) {
+  const auth = await requireCustomerAuth(["hr_admin", "super_admin"]);
+  if ("error" in auth) return auth.error;
+  const { session } = auth;
+
   let body: { id?: string };
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
   if (!body.id) {
-    return NextResponse.json({ error: 'Employee id is required.' }, { status: 400 });
+    return NextResponse.json({ error: "Employee id is required." }, { status: 400 });
   }
 
-  const updated = updateCrmStore((store) => {
-    store.employees = store.employees.map((emp) =>
-      emp.id === body.id
-        ? {
-            ...emp,
-            isActive: !emp.isActive,
-            deviceUserId: emp.isActive ? null : emp.deviceUserId,
-          }
-        : emp
-    );
-    return store.employees;
+  const target = await d1First<{ id: string; is_active: number }>(
+    `SELECT id, is_active FROM employees WHERE id = ? AND tenant_id = ?`,
+    [body.id, session.tenantId]
+  );
+  if (!target) {
+    return NextResponse.json({ error: "Employee not found in your company." }, { status: 404 });
+  }
+
+  await d1Run(
+    `UPDATE employees
+     SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+     WHERE id = ? AND tenant_id = ?`,
+    [body.id, session.tenantId]
+  );
+
+  await logAudit({
+    tenantId: session.tenantId,
+    actorScope: "customer",
+    actorId: session.id,
+    action: target.is_active ? "DEACTIVATE_EMPLOYEE" : "ACTIVATE_EMPLOYEE",
+    entityType: "employee",
+    entityId: body.id,
   });
 
-  return NextResponse.json({ employees: updated });
+  await syncEmployeeUsageEvent({
+    tenantId: session.tenantId,
+    eventType: target.is_active ? "employee_deactivated" : "employee_activated",
+    employeeId: body.id,
+    actorId: session.id,
+  });
+
+  const employees = await listTenantEmployees(session.tenantId);
+  return NextResponse.json({ employees });
 }

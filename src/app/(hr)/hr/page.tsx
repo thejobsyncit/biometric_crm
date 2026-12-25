@@ -1,294 +1,671 @@
-'use client';
+"use client";
 
-import React, { useEffect, useState } from 'react';
-import {
-  EmployeeRecord,
-  INITIAL_EMPLOYEES,
-  INITIAL_UNMAPPED_PUNCHES,
-  UnmappedPunch,
-} from '@/lib/crm-types';
-import {
-  enrollDeviceBiometric,
-  getStoredCredentials,
-  getWebAuthnStatus,
-  StoredBiometricCredential,
-  verifyDeviceBiometric,
-} from '@/lib/auth/webauthn-client';
+import { useEffect, useState } from "react";
+import { PrintablePayslipModal, type PrintablePayslip } from "@/components/ui/PrintablePayslipModal";
 
-interface LinkedPunchLog {
-  id: string;
-  deviceUserId: string;
-  deviceName: string;
-  capturedAt: string;
-  employeeLabel: string;
+interface HrOverviewData {
+  date: string;
+  summary: {
+    totalEmployees: number;
+    activeEmployees: number;
+    checkedInNow: number;
+    checkedOutCount: number;
+    lateCount: number;
+    absentCount: number;
+    authorizedDevices: number;
+  };
+  employees: {
+    id: string;
+    employee_code: string;
+    full_name: string;
+    email: string;
+    department: string | null;
+    designation: string | null;
+    role: string;
+    is_active: number;
+    device_user_id: string | null;
+  }[];
+  todayAttendance: {
+    id: string;
+    employee_code: string;
+    full_name: string;
+    department: string | null;
+    check_in_at: string | null;
+    check_out_at: string | null;
+    late_by_mins: number;
+    status: string;
+  }[];
+  liveEvents: {
+    id: string;
+    device_user_id: string;
+    captured_at: string;
+    verify_mode: string;
+    employee_code: string | null;
+    full_name: string | null;
+    device_name: string;
+  }[];
+  leaves: {
+    id: string;
+    employee_code: string;
+    full_name: string;
+    leave_code: string;
+    start_date: string;
+    end_date: string;
+    total_days: number;
+    reason: string | null;
+    status: string;
+    forwarded_to_hr: number;
+    manager_note: string | null;
+  }[];
+  devices: { id: string; serial_number: string; device_name: string; location_label: string | null; sync_status: string }[];
 }
 
-export default function HrAttendanceMasterPage() {
-  const [employees, setEmployees] = useState<EmployeeRecord[]>(INITIAL_EMPLOYEES);
-  const [unmapped, setUnmapped] = useState<UnmappedPunch[]>(INITIAL_UNMAPPED_PUNCHES);
-  const [selectedEmpMap, setSelectedEmpMap] = useState<Record<string, string>>({});
-  const [punchedInToday, setPunchedInToday] = useState(2);
-  const [leaveConflicts, setLeaveConflicts] = useState(1);
-  const [linkedLogs, setLinkedLogs] = useState<LinkedPunchLog[]>([]);
-  const [linkError, setLinkError] = useState<string | null>(null);
-  const [enrollEmpId, setEnrollEmpId] = useState(INITIAL_EMPLOYEES[1]?.id ?? INITIAL_EMPLOYEES[0].id);
-  const [bioSupported, setBioSupported] = useState(true);
-  const [bioWarning, setBioWarning] = useState<string | null>(null);
-  const [enrolledCreds, setEnrolledCreds] = useState<StoredBiometricCredential[]>([]);
-  const [bioBusy, setBioBusy] = useState(false);
-  const [bioMessage, setBioMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+interface PayrollProfileItem {
+  employee_id: string;
+  employee_code: string;
+  full_name: string;
+  department: string | null;
+  designation: string | null;
+  role: string;
+  structure: {
+    payType: "full_time" | "intern";
+    monthlyCtc: number;
+    monthlyStipend: number;
+    basicPct: number;
+    hraPct: number;
+    medicalTravel: number;
+    pfPct: number;
+    enablePf: boolean;
+    enableEsi: boolean;
+    employeeLwf: number;
+    employerLwf: number;
+    professionalTax: number;
+    workingHoursPerDay: number;
+    defaultOtRate?: number | null;
+  };
+  breakdown: {
+    grossSalary: number;
+    basicDa: number;
+    hra: number;
+    medicalTravel: number;
+    specialAllowance: number;
+    totalCompB: number;
+    totalCompC: number;
+    baseInHand: number;
+    esiApplies: boolean;
+  };
+}
+
+interface PayrollData {
+  profiles: PayrollProfileItem[];
+  runs: { id: string; month_key: string; total_employees: number; total_gross: number; total_deductions: number; total_net: number }[];
+  payslips: (PrintablePayslip & { id: string })[];
+}
+
+interface HolidayItem { id: string; holiday_date: string; name: string; is_optional: number; }
+interface ShiftItem { id: string; name: string; start_time: string; end_time: string; is_overnight: number; grace_period_mins: number; }
+interface RegItem { id: string; employee_code: string; full_name: string; shift_date: string; requested_check_out: string | null; reason: string; status: string; }
+
+export default function HrCommandCenterPage() {
+  const [data, setData] = useState<HrOverviewData | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [payroll, setPayroll] = useState<PayrollData | null>(null);
+  const [holidays, setHolidays] = useState<HolidayItem[]>([]);
+  const [shifts, setShifts] = useState<ShiftItem[]>([]);
+  const [regularizations, setRegularizations] = useState<RegItem[]>([]);
+  const [selectedPayslip, setSelectedPayslip] = useState<PrintablePayslip | null>(null);
+  const [tab, setTab] = useState<"live" | "enrollment" | "leaves" | "regularizations" | "holidays" | "payroll">("live");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Holiday & Shift forms
+  const [holDate, setHolDate] = useState("2027-01-26");
+  const [holName, setHolName] = useState("");
+  const [shiftName, setShiftName] = useState("");
+  const [shiftStart, setShiftStart] = useState("09:00");
+  const [shiftEnd, setShiftEnd] = useState("18:00");
+  const [shiftNight, setShiftNight] = useState(false);
+
+  // Enrollment form
+  const [enrollEmpId, setEnrollEmpId] = useState("");
+  const [enrollDeviceId, setEnrollDeviceId] = useState("");
+  const [enrollBadgeId, setEnrollBadgeId] = useState("");
+  const [enrollMode, setEnrollMode] = useState<"fingerprint" | "face" | "rfid">("fingerprint");
+
+  // Payroll month, mode & editor state
+  const [monthKey, setMonthKey] = useState(new Date().toISOString().slice(0, 7));
+  const [prorataEnabled, setProrataEnabled] = useState(false);
+  const [editingProfile, setEditingProfile] = useState<PayrollProfileItem | null>(null);
+  const [editPayType, setEditPayType] = useState<"full_time" | "intern">("full_time");
+  const [editCtc, setEditCtc] = useState(25000);
+  const [editStipend, setEditStipend] = useState(7000);
+  const [editEnablePf, setEditEnablePf] = useState(true);
+  const [editEnableEsi, setEditEnableEsi] = useState(true);
+  const [editPt, setEditPt] = useState(208);
+  const [targetNetModal, setTargetNetModal] = useState<{ id: string; name: string; currentNet: number } | null>(null);
+  const [targetNetInput, setTargetNetInput] = useState("");
+
+  async function load(retry = true) {
+    try {
+      setLoadError(null);
+      const opts: RequestInit = { cache: "no-store", credentials: "include" };
+      const hrRes = await fetch("/api/crm/hr/overview", opts);
+      if (hrRes.ok) {
+        const hr = (await hrRes.json()) as HrOverviewData;
+        setData(hr);
+        if (hr.employees[0] && !enrollEmpId) setEnrollEmpId(hr.employees[0].id);
+        if (hr.devices[0] && !enrollDeviceId) setEnrollDeviceId(hr.devices[0].id);
+      } else if (hrRes.status === 401 || hrRes.status === 403) {
+        setLoadError("Session expired or HR permissions required. Please sign in again.");
+      } else if (retry) {
+        setTimeout(() => load(false), 800);
+        return;
+      } else {
+        setLoadError(`Unable to load HR Command Center (HTTP ${hrRes.status}).`);
+      }
+
+      const [payRes, holRes, shRes, regRes] = await Promise.allSettled([
+        fetch("/api/crm/payroll", opts),
+        fetch("/api/crm/holidays", opts),
+        fetch("/api/crm/shifts", opts),
+        fetch("/api/crm/regularizations", opts),
+      ]);
+      if (payRes.status === "fulfilled" && payRes.value.ok) {
+        setPayroll((await payRes.value.json()) as PayrollData);
+      }
+      if (holRes.status === "fulfilled" && holRes.value.ok) {
+        setHolidays(((await holRes.value.json()) as { holidays: HolidayItem[] }).holidays);
+      }
+      if (shRes.status === "fulfilled" && shRes.value.ok) {
+        setShifts(((await shRes.value.json()) as { shifts: ShiftItem[] }).shifts);
+      }
+      if (regRes.status === "fulfilled" && regRes.value.ok) {
+        setRegularizations(((await regRes.value.json()) as { regularizations: RegItem[] }).regularizations);
+      }
+    } catch {
+      if (retry) {
+        setTimeout(() => load(false), 1000);
+      } else {
+        setLoadError("Network error loading HR Command Center. Please retry.");
+      }
+    }
+  }
+
+  async function addHoliday(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/crm/holidays", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ holidayDate: holDate, name: holName }),
+    });
+    if (res.ok) {
+      setHolName("");
+      setNotice("Company holiday added.");
+      load();
+    }
+  }
+
+  async function addShift(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/crm/shifts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: shiftName, startTime: shiftStart, endTime: shiftEnd, isOvernight: shiftNight }),
+    });
+    if (res.ok) {
+      setShiftName("");
+      setNotice("Shift policy created.");
+      load();
+    }
+  }
+
+  async function decideRegularization(id: string, action: "approve" | "reject") {
+    const res = await fetch("/api/crm/regularizations", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, action, reviewerNote: action === "approve" ? "Approved by HR" : "Rejected by HR" }),
+    });
+    if (res.ok) {
+      setNotice(`Regularization ${action}d.`);
+      load();
+    }
+  }
 
   useEffect(() => {
-    const status = getWebAuthnStatus();
-    setBioSupported(status.supported);
-    setBioWarning(status.reason ?? null);
-    setEnrolledCreds(getStoredCredentials());
-
-    fetch('/api/devices')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!data) return;
-        if (Array.isArray(data.employees)) setEmployees(data.employees);
-        if (Array.isArray(data.unmappedPunches)) setUnmapped(data.unmappedPunches);
-        if (data.summary) {
-          setPunchedInToday(data.summary.punchedInToday);
-          setLeaveConflicts(data.summary.leaveConflicts);
-        }
-      })
-      .catch(() => {});
+    load();
   }, []);
 
-  const selectedEnrollEmp = employees.find((e) => e.id === enrollEmpId) ?? employees[0];
-  const selectedEmpCredCount = enrolledCreds.filter(
-    (c) => c.employeeCode === selectedEnrollEmp.employeeCode
-  ).length;
-
-  const handleHrEnrollBiometric = async () => {
-    setBioBusy(true);
-    setBioMessage(null);
-    try {
-      await enrollDeviceBiometric(selectedEnrollEmp.employeeCode, selectedEnrollEmp.fullName);
-      setEnrolledCreds(getStoredCredentials());
-      setBioMessage({
-        type: 'ok',
-        text: `Enrolled Fingerprint / Face ID for ${selectedEnrollEmp.employeeCode} — ${selectedEnrollEmp.fullName} on this device.`,
-      });
-    } catch (err) {
-      setBioMessage({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Unable to enroll biometric.',
-      });
-    } finally {
-      setBioBusy(false);
-    }
-  };
-
-  const handleHrVerifyBiometric = async () => {
-    setBioBusy(true);
-    setBioMessage(null);
-    try {
-      await verifyDeviceBiometric(selectedEnrollEmp.employeeCode);
-      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      setPunchedInToday((prev) => prev + 1);
-      setBioMessage({
-        type: 'ok',
-        text: `Biometric punch verified for ${selectedEnrollEmp.employeeCode} — ${selectedEnrollEmp.fullName} at ${nowTime}.`,
-      });
-    } catch (err) {
-      setBioMessage({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Biometric verification failed.',
-      });
-    } finally {
-      setBioBusy(false);
-    }
-  };
-
-  const handleLinkPunch = async (punchId: string) => {
-    const selectedEmpId = selectedEmpMap[punchId];
-    if (!selectedEmpId) {
-      setLinkError('Please select a CRM employee from the dropdown before clicking Link & Recalculate.');
-      return;
-    }
-
-    setLinkError(null);
-    const res = await fetch('/api/devices', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'link_punch', punchId, employeeId: selectedEmpId }),
+  async function initiateEnrollment(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/crm/biometric/enroll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        employeeId: enrollEmpId,
+        deviceId: enrollDeviceId,
+        deviceUserId: enrollBadgeId,
+        verifyMode: enrollMode,
+      }),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setLinkError(data.error ?? 'Unable to link punch.');
-      return;
+    const json = (await res.json()) as { message?: string; error?: string };
+    setNotice(res.ok ? (json.message ?? "Enrollment initiated.") : (json.error ?? "Enrollment failed."));
+    if (res.ok) {
+      setEnrollBadgeId("");
+      load();
     }
+  }
 
-    setUnmapped(data.unmappedPunches ?? []);
-    setPunchedInToday((prev) => prev + 1);
-    if (data.linked) {
-      setLinkedLogs((prev) => [
-        {
-          id: punchId,
-          deviceUserId: data.linked.deviceUserId,
-          deviceName: data.linked.deviceName,
-          capturedAt: '',
-          employeeLabel: data.linked.employeeLabel,
-        },
-        ...prev,
-      ]);
+  async function decideLeave(id: string, action: "approve" | "reject") {
+    const res = await fetch("/api/crm/leaves", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, action }),
+    });
+    if (res.ok) {
+      setNotice(`Leave ${action}d.`);
+      load();
     }
-  };
+  }
+
+  async function runMonthlyPayroll() {
+    const res = await fetch("/api/crm/payroll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "run_payroll", monthKey, prorataEnabled }),
+    });
+    const json = (await res.json()) as { totalEmployees?: number; totalNet?: number; error?: string };
+    if (res.ok) {
+      setNotice(
+        `GoJobSync Payroll generated for ${monthKey} (${prorataEnabled ? "Pro-Rata" : "Standard"}): ${json.totalEmployees} employees, Net ₹${(json.totalNet ?? 0).toLocaleString("en-IN")}.`
+      );
+      load();
+    } else {
+      setNotice(json.error ?? "Payroll generation failed.");
+    }
+  }
+
+  function openStructureEditor(p: PayrollProfileItem) {
+    setEditingProfile(p);
+    setEditPayType(p.structure.payType);
+    setEditCtc(p.structure.monthlyCtc);
+    setEditStipend(p.structure.monthlyStipend || 7000);
+    setEditEnablePf(p.structure.enablePf);
+    setEditEnableEsi(p.structure.enableEsi);
+    setEditPt(p.structure.professionalTax);
+  }
+
+  async function saveStructure(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingProfile) return;
+    const res = await fetch("/api/crm/payroll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "upsert_profile",
+        employeeId: editingProfile.employee_id,
+        payType: editPayType,
+        monthlyCtc: editCtc,
+        monthlyStipend: editStipend,
+        enablePf: editEnablePf,
+        enableEsi: editEnableEsi,
+        professionalTax: editPt,
+      }),
+    });
+    if (res.ok) {
+      setNotice(`Updated salary structure for ${editingProfile.full_name}.`);
+      setEditingProfile(null);
+      load();
+    }
+  }
+
+  async function applyTargetNetPay(e: React.FormEvent) {
+    e.preventDefault();
+    if (!targetNetModal) return;
+    const res = await fetch("/api/crm/payroll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "override_payslip",
+        payslipId: targetNetModal.id,
+        targetNetPay: Number(targetNetInput),
+      }),
+    });
+    if (res.ok) {
+      setNotice(`Target Net Pay applied for ${targetNetModal.name} (Bonus / Other Deductions auto-balanced).`);
+      setTargetNetModal(null);
+      load();
+    }
+  }
+
+  if (loadError) {
+    return (
+      <div className="p-8 max-w-lg space-y-3">
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 font-medium">
+          {loadError}
+        </div>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => load(true)} className="px-4 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold">
+            Retry
+          </button>
+          <a href="/login" className="px-4 h-9 inline-flex items-center rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold text-[#071F45]">
+            Sign In Again
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return <div className="p-8 text-sm text-[#64748B]">Loading HR Command Center...</div>;
+  }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2
-          className="text-[26px] leading-tight font-bold tracking-tight text-[#071F45]"
-          style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-[#071F45]">HR Attendance, Biometrics &amp; Payroll</h1>
+          <p className="text-[13px] text-[#64748B]">
+            Live check-in/check-out attendance monitoring (non-GPS), biometric enrollment, holidays, shifts, regularizations, and overtime payroll.
+          </p>
+        </div>
+        <a
+          href={`/api/crm/muster-roll?month=${monthKey}&format=csv`}
+          className="px-4 h-9 inline-flex items-center rounded-lg bg-[#071F45] hover:bg-[#054F6B] text-white text-xs font-semibold"
         >
-          Plant Attendance &amp; Unmapped Punches
-        </h2>
-        <p className="text-[14px] text-[#64748B] mt-1">
-          Monitor live workforce presence and link unknown biometric terminal IDs to CRM employees.
-        </p>
+          Export Monthly Muster Roll (1–31 CSV)
+        </a>
       </div>
 
-      {/* Live Plant Summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-            Active Employees
-          </p>
-          <p
-            className="text-[30px] font-bold text-[#071F45] mt-2 tabular-nums leading-none"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            {employees.filter((e) => e.isActive).length}
-          </p>
+      {notice && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-[13px] font-medium text-[#071F45]">
+          {notice}
         </div>
+      )}
 
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-            Punched In Today
-          </p>
-          <p
-            className="text-[30px] font-bold text-[#047857] mt-2 tabular-nums leading-none"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            {punchedInToday}
-          </p>
-        </div>
-
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-            Unmapped Scans
-          </p>
-          <p
-            className="text-[30px] font-bold text-amber-600 mt-2 tabular-nums leading-none"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            {unmapped.length}
-          </p>
-        </div>
-
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-            Leave Conflicts
-          </p>
-          <p
-            className="text-[30px] font-bold text-rose-600 mt-2 tabular-nums leading-none"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            {leaveConflicts}
-          </p>
-        </div>
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+        <Metric label="Active Staff" value={data.summary.activeEmployees} />
+        <Metric label="Checked In Now" value={data.summary.checkedInNow} accent="text-emerald-700" />
+        <Metric label="Checked Out" value={data.summary.checkedOutCount} accent="text-[#057B95]" />
+        <Metric label="Late Arrivals" value={data.summary.lateCount} accent="text-amber-700" />
+        <Metric label="Absent Today" value={data.summary.absentCount} accent="text-rose-700" />
+        <Metric label="Auth Devices" value={data.summary.authorizedDevices} />
       </div>
 
-      {/* Unmapped Biometric Punches Queue */}
-      <div className="bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-xs">
-        <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3
-              className="text-[15px] font-bold text-[#071F45]"
-              style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-            >
-              Unmapped Biometric Punches Queue
-            </h3>
-            <p className="text-[12px] text-[#64748B] mt-0.5">
-              Preserves raw scans enrolled on hardware before CRM setup (<code className="text-[#006D7D] font-mono">employee_id IS NULL</code>)
-            </p>
-          </div>
-          <span className="px-2.5 py-1 rounded-full bg-[#F3F4F6] text-[12px] font-semibold text-[#1E293B] tabular-nums">
-            {unmapped.length} pending
-          </span>
-        </div>
+      <div className="flex flex-wrap gap-2 border-b border-[#E2E8F0]">
+        {(
+          [
+            ["live", "Live Attendance"],
+            ["enrollment", "Biometric Enrollment"],
+            ["leaves", "Leaves"],
+            ["regularizations", "Regularizations"],
+            ["holidays", "Holidays & Shifts"],
+            ["payroll", "Payroll & PDF Payslips"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`px-4 py-2 text-[13px] font-semibold border-b-2 transition-colors ${
+              tab === id ? "border-[#057B95] text-[#071F45]" : "border-transparent text-[#64748B]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
-        {linkError && (
-          <div className="mx-5 mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] font-medium text-amber-900">
-            {linkError}
-          </div>
-        )}
-
-        {linkedLogs.length > 0 && (
-          <div className="mx-5 mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12px] font-medium text-[#047857]">
-            Linked #{linkedLogs[0].deviceUserId} ({linkedLogs[0].deviceName}) to{' '}
-            <span className="font-bold">{linkedLogs[0].employeeLabel}</span> and recalculated shift attendance.
-          </div>
-        )}
-
-        {unmapped.length === 0 ? (
-          <div className="p-8 text-center">
-            <p className="text-[14px] font-semibold text-[#071F45]">All incoming hardware punches are mapped.</p>
-            <p className="text-[13px] text-[#64748B] mt-1">New unrecognized terminal scans will appear here automatically.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
+      {tab === "live" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="lg:col-span-2 rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden">
+            <div className="px-5 py-3 border-b border-[#E2E8F0] font-bold text-[14px]">
+              Company Attendance ({data.date})
+            </div>
             <table className="w-full text-[13px] text-left">
-              <thead className="bg-[#F8FAFC] text-[#475569] border-b border-[#E2E8F0]">
+              <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
                 <tr>
-                  <th className="px-5 py-3 font-semibold">Terminal</th>
-                  <th className="px-5 py-3 font-semibold">Hardware User ID</th>
-                  <th className="px-5 py-3 font-semibold">Captured Timestamp</th>
-                  <th className="px-5 py-3 font-semibold">Mode</th>
-                  <th className="px-5 py-3 font-semibold">Assign CRM Employee</th>
-                  <th className="px-5 py-3 font-semibold text-right">Action</th>
+                  <th className="px-4 py-2.5">Employee</th>
+                  <th className="px-4 py-2.5">Dept</th>
+                  <th className="px-4 py-2.5">In</th>
+                  <th className="px-4 py-2.5">Out</th>
+                  <th className="px-4 py-2.5">Late</th>
+                  <th className="px-4 py-2.5">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {unmapped.map((item) => (
-                  <tr key={item.id} className="hover:bg-[#F8FAFC]/60 transition-colors">
-                    <td className="px-5 py-3.5 font-semibold text-[#1E293B]">{item.deviceName}</td>
-                    <td className="px-5 py-3.5 font-mono font-bold text-[#057B95] tabular-nums">
-                      #{item.deviceUserId}
-                    </td>
-                    <td className="px-5 py-3.5 text-[#475569] tabular-nums">{item.capturedAt}</td>
-                    <td className="px-5 py-3.5">
-                      <span className="px-2 py-0.5 rounded-md bg-[#F3F4F6] text-[11px] font-semibold uppercase tracking-wide text-[#475569] font-mono">
-                        {item.verifyMode}
+                {data.todayAttendance.map((a) => (
+                  <tr key={a.id}>
+                    <td className="px-4 py-2.5 font-semibold">{a.full_name} <span className="text-xs font-mono text-[#64748B]">({a.employee_code})</span></td>
+                    <td className="px-4 py-2.5">{a.department ?? "—"}</td>
+                    <td className="px-4 py-2.5 font-mono">{a.check_in_at?.slice(11, 16) ?? "—"}</td>
+                    <td className="px-4 py-2.5 font-mono">{a.check_out_at?.slice(11, 16) ?? "In"}</td>
+                    <td className="px-4 py-2.5">{a.late_by_mins}m</td>
+                    <td className="px-4 py-2.5 capitalize font-semibold">{a.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 space-y-2.5">
+            <h2 className="font-bold text-[14px]">Latest Biometric Events</h2>
+            {data.liveEvents.length === 0 && <p className="text-xs text-[#64748B]">No raw biometric events ingested yet.</p>}
+            {data.liveEvents.slice(0, 10).map((ev) => (
+              <div key={ev.id} className="rounded-lg border border-[#F1F5F9] bg-[#F8FAFC] p-2.5 text-xs">
+                <div className="flex justify-between font-semibold">
+                  <span>{ev.full_name ?? `Unmapped #${ev.device_user_id}`}</span>
+                  <span className="font-mono text-[#057B95] uppercase">{ev.verify_mode}</span>
+                </div>
+                <p className="text-[#64748B] mt-0.5">{ev.device_name} · {ev.captured_at.slice(0, 19).replace("T", " ")}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === "enrollment" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <form onSubmit={initiateEnrollment} className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+            <h2 className="font-bold text-[15px]">Initiate Biometric Enrollment &amp; Device Mapping</h2>
+            <p className="text-xs text-[#64748B]">Maps an employee to a company-assigned authorized biometric terminal without storing raw templates centrally.</p>
+            <select value={enrollEmpId} onChange={(e) => setEnrollEmpId(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
+              {data.employees.map((e) => (
+                <option key={e.id} value={e.id}>{e.employee_code} — {e.full_name}</option>
+              ))}
+            </select>
+            <select value={enrollDeviceId} onChange={(e) => setEnrollDeviceId(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
+              {data.devices.map((d) => (
+                <option key={d.id} value={d.id}>{d.device_name} ({d.serial_number})</option>
+              ))}
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <input required value={enrollBadgeId} onChange={(e) => setEnrollBadgeId(e.target.value)} placeholder="Terminal User ID (e.g. 125)" className="h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+              <select value={enrollMode} onChange={(e) => setEnrollMode(e.target.value as "fingerprint" | "face" | "rfid")} className="h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
+                <option value="fingerprint">Fingerprint</option>
+                <option value="face">Face</option>
+                <option value="rfid">RFID Card</option>
+              </select>
+            </div>
+            <button type="submit" className="w-full h-10 rounded-lg bg-[#057B95] text-white text-[13px] font-semibold">
+              Queue Biometric Enrollment
+            </button>
+          </form>
+
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-2.5">
+            <h2 className="font-bold text-[15px]">Authorized Company Terminals</h2>
+            {data.devices.map((d) => (
+              <div key={d.id} className="rounded-xl border border-[#E2E8F0] p-3 flex justify-between text-[13px]">
+                <div>
+                  <p className="font-semibold">{d.device_name}</p>
+                  <p className="text-xs font-mono text-[#64748B]">{d.serial_number} · {d.location_label}</p>
+                </div>
+                <span className="px-2.5 py-1 h-fit rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">
+                  {d.sync_status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === "leaves" && (
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+          <h2 className="font-bold text-[15px]">Company Leave Requests</h2>
+          {data.leaves.map((lv) => (
+            <div key={lv.id} className="rounded-xl border border-[#E2E8F0] p-4 flex flex-wrap justify-between items-center gap-3">
+              <div>
+                <p className="font-semibold text-[14px]">
+                  {lv.full_name} ({lv.employee_code}) · <span className="text-[#057B95]">{lv.leave_code}</span> ({lv.total_days}d)
+                  {lv.forwarded_to_hr === 1 && <span className="ml-2 px-2 py-0.5 rounded bg-purple-100 text-purple-800 text-[11px]">Forwarded by Manager</span>}
+                </p>
+                <p className="text-xs text-[#64748B]">{lv.start_date} to {lv.end_date} — {lv.reason}</p>
+              </div>
+              {lv.status === "pending" ? (
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => decideLeave(lv.id, "approve")} className="px-3 py-1.5 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Approve</button>
+                  <button type="button" onClick={() => decideLeave(lv.id, "reject")} className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold">Reject</button>
+                </div>
+              ) : (
+                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold capitalize">{lv.status}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "regularizations" && (
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+          <h2 className="font-bold text-[15px]">Missed-Punch Regularization Requests</h2>
+          {regularizations.length === 0 && <p className="text-xs text-[#64748B]">No regularization requests pending.</p>}
+          {regularizations.map((r) => (
+            <div key={r.id} className="rounded-xl border border-[#E2E8F0] p-4 flex flex-wrap justify-between items-center gap-3">
+              <div>
+                <p className="font-semibold text-[14px]">{r.full_name} ({r.employee_code}) · {r.shift_date}</p>
+                <p className="text-xs text-[#64748B]">{r.reason}</p>
+              </div>
+              {r.status === "pending" ? (
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => decideRegularization(r.id, "approve")} className="px-3 py-1.5 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Approve</button>
+                  <button type="button" onClick={() => decideRegularization(r.id, "reject")} className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold">Reject</button>
+                </div>
+              ) : (
+                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold capitalize">{r.status}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "holidays" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+            <h2 className="font-bold text-[15px]">Company Holiday Calendar</h2>
+            <form onSubmit={addHoliday} className="flex gap-2">
+              <input type="date" required value={holDate} onChange={(e) => setHolDate(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
+              <input required value={holName} onChange={(e) => setHolName(e.target.value)} placeholder="Holiday name (e.g. Republic Day)" className="flex-1 h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
+              <button type="submit" className="px-3 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Add</button>
+            </form>
+            <div className="divide-y divide-[#F1F5F9] text-xs">
+              {holidays.map((h) => (
+                <div key={h.id} className="py-2 flex justify-between">
+                  <span className="font-semibold text-[#071F45]">{h.name}</span>
+                  <span className="font-mono text-[#64748B]">{h.holiday_date}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+            <h2 className="font-bold text-[15px]">Shift Policies &amp; Night Shifts</h2>
+            <form onSubmit={addShift} className="grid grid-cols-2 gap-2">
+              <input required value={shiftName} onChange={(e) => setShiftName(e.target.value)} placeholder="Shift Name" className="col-span-2 h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
+              <input type="time" value={shiftStart} onChange={(e) => setShiftStart(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
+              <input type="time" value={shiftEnd} onChange={(e) => setShiftEnd(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
+              <label className="flex items-center gap-2 text-xs text-[#475569]">
+                <input type="checkbox" checked={shiftNight} onChange={(e) => setShiftNight(e.target.checked)} />
+                Overnight Shift
+              </label>
+              <button type="submit" className="h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Create Shift</button>
+            </form>
+            <div className="divide-y divide-[#F1F5F9] text-xs">
+              {shifts.map((s) => (
+                <div key={s.id} className="py-2 flex justify-between">
+                  <span className="font-semibold text-[#071F45]">{s.name} {s.is_overnight ? "(Night)" : ""}</span>
+                  <span className="font-mono text-[#64748B]">{s.start_time} – {s.end_time} (Grace {s.grace_period_mins}m)</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "payroll" && payroll && (
+        <div className="space-y-5">
+          {/* Payroll Controls */}
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-bold text-[15px] text-[#071F45]">GoJobSync Monthly Payroll Engine</h2>
+              <p className="text-xs text-[#64748B]">
+                CTC Breakdown (Comp A/B/C), Paid Sundays, 60-min free late/permission quota, Intern ₹7k / Full-Time ₹25k defaults.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2.5 items-center">
+              <label className="inline-flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 h-10 text-xs font-semibold text-[#071F45] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={prorataEnabled}
+                  onChange={(e) => setProrataEnabled(e.target.checked)}
+                />
+                Pro-Rata Mode (Paid Days + Paid Sundays)
+              </label>
+              <input type="month" value={monthKey} onChange={(e) => setMonthKey(e.target.value)} className="h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+              <button type="button" onClick={runMonthlyPayroll} className="px-4 h-10 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold">
+                Run Payroll &amp; Payslips
+              </button>
+            </div>
+          </div>
+
+          {/* Salary Structures (Auto-Enrolled Active Staff) */}
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-x-auto">
+            <div className="px-5 py-3 border-b border-[#E2E8F0] flex items-center justify-between">
+              <span className="font-bold text-[14px] text-[#071F45]">Employee Salary Structures (Auto-Enrolled)</span>
+              <span className="text-xs text-[#64748B]">{payroll.profiles.length} active staff</span>
+            </div>
+            <table className="w-full text-[12.5px] text-left">
+              <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
+                <tr>
+                  <th className="px-4 py-2.5">Employee</th>
+                  <th className="px-4 py-2.5">Pay Type</th>
+                  <th className="px-4 py-2.5">Monthly CTC / Stipend</th>
+                  <th className="px-4 py-2.5">Gross (Comp A)</th>
+                  <th className="px-4 py-2.5">Statutory (Comp B)</th>
+                  <th className="px-4 py-2.5">Employer (Comp C)</th>
+                  <th className="px-4 py-2.5">Base In-Hand</th>
+                  <th className="px-4 py-2.5 text-right">Edit</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {payroll.profiles.map((p) => (
+                  <tr key={p.employee_id}>
+                    <td className="px-4 py-2.5 font-semibold">{p.full_name} <span className="text-xs text-[#64748B] font-mono">({p.employee_code})</span></td>
+                    <td className="px-4 py-2.5">
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${p.structure.payType === "intern" ? "bg-amber-100 text-amber-800" : "bg-sky-100 text-[#054F6B]"}`}>
+                        {p.structure.payType === "intern" ? "Intern" : "Full-Time"}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5">
-                      <select
-                        value={selectedEmpMap[item.id] || ''}
-                        onChange={(e) =>
-                          setSelectedEmpMap((prev) => ({ ...prev, [item.id]: e.target.value }))
-                        }
-                        className="h-9 px-3 rounded-lg bg-[#F3F4F6] border border-transparent text-[13px] font-medium text-[#1E293B] focus:bg-white focus:border-[#057B95] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#057B95]/20 transition-colors"
-                      >
-                        <option value="">Select employee...</option>
-                        {employees.map((emp) => (
-                          <option key={emp.id} value={emp.id}>
-                            {emp.employeeCode} — {emp.fullName}
-                          </option>
-                        ))}
-                      </select>
+                    <td className="px-4 py-2.5 font-semibold tabular-nums">
+                      ₹{(p.structure.payType === "intern" ? p.structure.monthlyStipend : p.structure.monthlyCtc).toLocaleString("en-IN")}
                     </td>
-                    <td className="px-5 py-3.5 text-right">
+                    <td className="px-4 py-2.5 tabular-nums">₹{p.breakdown.grossSalary.toLocaleString("en-IN")}</td>
+                    <td className="px-4 py-2.5 text-rose-700 tabular-nums">-₹{p.breakdown.totalCompB.toLocaleString("en-IN")}</td>
+                    <td className="px-4 py-2.5 text-[#475569] tabular-nums">₹{p.breakdown.totalCompC.toLocaleString("en-IN")}</td>
+                    <td className="px-4 py-2.5 font-bold text-emerald-700 tabular-nums">₹{p.breakdown.baseInHand.toLocaleString("en-IN")}</td>
+                    <td className="px-4 py-2.5 text-right">
                       <button
-                        onClick={() => handleLinkPunch(item.id)}
-                        className="h-9 px-3.5 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[12px] font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[#057B95] focus-visible:ring-offset-2 transition-colors"
+                        type="button"
+                        onClick={() => openStructureEditor(p)}
+                        className="px-2.5 py-1 rounded border border-[#E2E8F0] hover:bg-[#F8FAFC] text-xs font-semibold text-[#071F45]"
                       >
-                        Link &amp; Recalculate
+                        Edit CTC
                       </button>
                     </td>
                   </tr>
@@ -296,91 +673,145 @@ export default function HrAttendanceMasterPage() {
               </tbody>
             </table>
           </div>
-        )}
-      </div>
 
-      {/* Device Biometric Enrollment (Fingerprint / Face ID) */}
-      <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3
-              className="text-[15px] font-bold text-[#071F45]"
-              style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-            >
-              Enroll Employee Fingerprint / Face ID (WebAuthn)
-            </h3>
-            <p className="text-[12px] text-[#64748B] mt-0.5">
-              Select an employee and enroll this device&apos;s Fingerprint, Touch ID, or Face ID for biometric login and punches.
+          {/* Generated Payslips */}
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-x-auto">
+            <div className="px-5 py-3 border-b border-[#E2E8F0] font-bold text-[14px] text-[#071F45]">Generated Payslips</div>
+            <table className="w-full text-[12.5px] text-left">
+              <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
+                <tr>
+                  <th className="px-4 py-2.5">Month</th>
+                  <th className="px-4 py-2.5">Employee</th>
+                  <th className="px-4 py-2.5">Paid Days</th>
+                  <th className="px-4 py-2.5">Gross (Comp A)</th>
+                  <th className="px-4 py-2.5">Comp B</th>
+                  <th className="px-4 py-2.5">LOP / Late</th>
+                  <th className="px-4 py-2.5">OT / Bonus</th>
+                  <th className="px-4 py-2.5">Net Salary</th>
+                  <th className="px-4 py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {payroll.payslips.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="px-4 py-6 text-center text-[#64748B]">Click &quot;Run Payroll &amp; Payslips&quot; to generate monthly payslips.</td>
+                  </tr>
+                )}
+                {payroll.payslips.map((ps) => (
+                  <tr key={ps.id}>
+                    <td className="px-4 py-2.5 font-mono">{ps.month_key}</td>
+                    <td className="px-4 py-2.5 font-semibold">{ps.full_name} ({ps.employee_code})</td>
+                    <td className="px-4 py-2.5">{ps.paid_days ?? ps.present_days ?? 0}/{ps.calendar_days ?? 30} {ps.paid_sundays ? `(+${ps.paid_sundays} Sun)` : ""}</td>
+                    <td className="px-4 py-2.5 tabular-nums">₹{ps.gross_salary.toLocaleString("en-IN")}</td>
+                    <td className="px-4 py-2.5 text-rose-700 tabular-nums">-₹{(ps.total_comp_b ?? 0).toLocaleString("en-IN")}</td>
+                    <td className="px-4 py-2.5 text-rose-700 tabular-nums">-₹{ps.lop_deduction.toLocaleString("en-IN")}</td>
+                    <td className="px-4 py-2.5 text-emerald-700 tabular-nums">+₹{((ps.overtime_pay ?? 0) + (ps.bonus ?? 0)).toLocaleString("en-IN")}</td>
+                    <td className="px-4 py-2.5 font-bold text-emerald-700 tabular-nums">₹{ps.net_salary.toLocaleString("en-IN")}</td>
+                    <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTargetNetModal({ id: ps.id, name: ps.full_name ?? "Employee", currentNet: ps.net_salary });
+                          setTargetNetInput(String(ps.net_salary));
+                        }}
+                        className="px-2 py-1 rounded border border-[#E2E8F0] hover:bg-[#F8FAFC] text-xs font-semibold text-[#071F45]"
+                      >
+                        Target Net
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPayslip(ps)}
+                        className="px-2.5 py-1 rounded bg-[#057B95] text-white text-xs font-semibold"
+                      >
+                        Print / PDF
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Salary Structure Editor Modal */}
+      {editingProfile && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form onSubmit={saveStructure} className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-[#071F45]">Edit Salary Structure — {editingProfile.full_name}</h3>
+              <button type="button" onClick={() => setEditingProfile(null)} className="text-xs text-[#64748B]">Close</button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-[#334155] mb-1">Pay Type</label>
+                <select value={editPayType} onChange={(e) => setEditPayType(e.target.value as "full_time" | "intern")} className="w-full h-9 rounded-lg border border-[#E2E8F0] px-2.5">
+                  <option value="full_time">Full-Time (CTC + Statutory PF/ESI/LWF/PT)</option>
+                  <option value="intern">Intern (Flat Stipend, ₹0 Statutory)</option>
+                </select>
+              </div>
+              {editPayType === "full_time" ? (
+                <>
+                  <div>
+                    <label className="block font-semibold text-[#334155] mb-1">Monthly CTC (₹)</label>
+                    <input type="number" min={0} value={editCtc} onChange={(e) => setEditCtc(Number(e.target.value))} className="w-full h-9 rounded-lg border border-[#E2E8F0] px-2.5" />
+                  </div>
+                  <div className="flex gap-4">
+                    <label className="inline-flex items-center gap-1.5 font-semibold"><input type="checkbox" checked={editEnablePf} onChange={(e) => setEditEnablePf(e.target.checked)} /> Enable PF (12%)</label>
+                    <label className="inline-flex items-center gap-1.5 font-semibold"><input type="checkbox" checked={editEnableEsi} onChange={(e) => setEditEnableEsi(e.target.checked)} /> Enable ESI (≤₹21k)</label>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-[#334155] mb-1">Professional Tax (₹)</label>
+                    <input type="number" min={0} value={editPt} onChange={(e) => setEditPt(Number(e.target.value))} className="w-full h-9 rounded-lg border border-[#E2E8F0] px-2.5" />
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <label className="block font-semibold text-[#334155] mb-1">Monthly Stipend (₹)</label>
+                  <input type="number" min={0} value={editStipend} onChange={(e) => setEditStipend(Number(e.target.value))} className="w-full h-9 rounded-lg border border-[#E2E8F0] px-2.5" />
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingProfile(null)} className="px-3 h-9 rounded-lg border border-[#E2E8F0] text-xs font-semibold">Cancel</button>
+              <button type="submit" className="px-4 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Save Structure</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Target Net Pay Solver Modal */}
+      {targetNetModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form onSubmit={applyTargetNetPay} className="w-full max-w-sm rounded-2xl border border-[#E2E8F0] bg-white p-6 space-y-4 shadow-xl">
+            <h3 className="font-bold text-base text-[#071F45]">Target Net Pay Solver — {targetNetModal.name}</h3>
+            <p className="text-xs text-[#64748B]">
+              Enter desired Net Pay. Any upward delta is placed into <strong>Bonus</strong>; any downward delta into <strong>Other Deductions</strong>.
             </p>
-          </div>
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
-              selectedEmpCredCount > 0
-                ? 'bg-emerald-50 text-[#047857] border-emerald-200'
-                : 'bg-[#F3F4F6] text-[#475569] border-[#E2E8F0]'
-            }`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                selectedEmpCredCount > 0 ? 'bg-[#047857]' : 'bg-[#64748B]'
-              }`}
-            />
-            {selectedEmpCredCount > 0
-              ? `${selectedEmpCredCount} credential(s) for ${selectedEnrollEmp.employeeCode}`
-              : `Not enrolled for ${selectedEnrollEmp.employeeCode}`}
-          </span>
+            <input type="number" step="0.01" min={0} value={targetNetInput} onChange={(e) => setTargetNetInput(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-sm font-semibold" />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setTargetNetModal(null)} className="px-3 h-9 rounded-lg border border-[#E2E8F0] text-xs font-semibold">Cancel</button>
+              <button type="submit" className="px-4 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Apply Target Net</button>
+            </div>
+          </form>
         </div>
+      )}
 
-        {!bioSupported && bioWarning && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] font-medium text-amber-900">
-            {bioWarning}
-          </div>
-        )}
+      {selectedPayslip && (
+        <PrintablePayslipModal
+          payslip={selectedPayslip}
+          onClose={() => setSelectedPayslip(null)}
+        />
+      )}
+    </div>
+  );
+}
 
-        {bioMessage && (
-          <div
-            className={`rounded-lg border px-3.5 py-2.5 text-[12px] font-medium ${
-              bioMessage.type === 'ok'
-                ? 'border-emerald-200 bg-emerald-50 text-[#047857]'
-                : 'border-rose-200 bg-rose-50 text-rose-700'
-            }`}
-          >
-            {bioMessage.text}
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center gap-3">
-          <select
-            value={enrollEmpId}
-            onChange={(e) => setEnrollEmpId(e.target.value)}
-            className="h-10 px-3.5 rounded-lg bg-[#F3F4F6] border border-transparent text-[13px] font-medium text-[#1E293B] focus:bg-white focus:border-[#057B95] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#057B95]/20 transition-colors"
-          >
-            {employees.map((emp) => (
-              <option key={emp.id} value={emp.id}>
-                {emp.employeeCode} — {emp.fullName}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={handleHrEnrollBiometric}
-            disabled={!bioSupported || bioBusy}
-            className="h-10 px-4 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold transition-colors disabled:opacity-50"
-          >
-            Enroll Fingerprint / Face ID
-          </button>
-
-          <button
-            type="button"
-            onClick={handleHrVerifyBiometric}
-            disabled={!bioSupported || bioBusy || selectedEmpCredCount === 0}
-            className="h-10 px-4 rounded-lg border border-[#E2E8F0] bg-[#F3F4F6] hover:bg-[#E2E8F0]/70 text-[#071F45] text-[13px] font-semibold transition-colors disabled:opacity-50"
-          >
-            Test Biometric Punch
-          </button>
-        </div>
-      </div>
+function Metric({ label, value, accent = "text-[#071F45]" }: { label: string; value: number; accent?: string }) {
+  return (
+    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">{label}</p>
+      <p className={`mt-1 text-2xl font-bold tabular-nums ${accent}`}>{value}</p>
     </div>
   );
 }

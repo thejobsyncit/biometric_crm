@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
+  ...(process.env.ELECTRON_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   allowedDevOrigins: ["*.trycloudflare.com"],
   experimental: {
     agentFeedback: true,

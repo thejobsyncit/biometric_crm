@@ -1,12 +1,42 @@
-import { NextResponse } from 'next/server';
-import { getPostLoginRoute, SESSION_COOKIE_NAME } from '@/lib/auth/navigation';
-import { encodeSession } from '@/lib/auth/session';
-import { verifyStoreCredentials } from '@/lib/auth/server-auth';
+import { NextResponse } from "next/server";
+import {
+  buildSessionCookieOptions,
+  CRM_SESSION_COOKIE,
+  SESSION_TTL_SECONDS,
+  signSessionToken,
+} from "@/lib/auth/crypto-session";
+import { logLoginActivity } from "@/lib/auth/guards";
+import { verifyPassword } from "@/lib/auth/password";
+import { d1First } from "@/lib/db/d1";
+import {
+  CUSTOMER_ROLE_HOME,
+  type CustomerRole,
+  type CustomerSession,
+} from "@/lib/types/saas";
+
+interface EmployeeLoginRow {
+  id: string;
+  tenant_id: string;
+  tenant_code: string;
+  company_name: string;
+  company_status: string;
+  subscription_status: string;
+  employee_code: string;
+  full_name: string;
+  email: string;
+  department: string | null;
+  department_id: string | null;
+  role: CustomerRole;
+  password_hash: string;
+  must_change_password: number;
+  is_active: number;
+}
 
 export async function POST(request: Request) {
   let body: {
     employeeId?: string;
     employeeCode?: string;
+    tenantCode?: string;
     password?: string;
     expectedRole?: string;
   };
@@ -14,47 +44,130 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
   }
 
-  const identifier = (body.employeeId ?? body.employeeCode ?? '').trim();
-  const password = body.password ?? '';
+  const identifier = (body.employeeId ?? body.employeeCode ?? "").trim().toLowerCase();
+  const tenantCode = (body.tenantCode ?? "").trim().toUpperCase();
+  const password = body.password ?? "";
   const expectedRole = body.expectedRole?.trim();
 
   if (!identifier || !password) {
     return NextResponse.json(
-      { error: 'Employee ID / email and password are required.' },
+      { error: "Employee ID / work email and password are required." },
       { status: 400 }
     );
   }
 
-  const user = verifyStoreCredentials(identifier, password);
-  if (!user) {
+  const sql = tenantCode
+    ? `SELECT e.id, e.tenant_id, c.tenant_code, c.name AS company_name,
+              c.status AS company_status, c.subscription_status,
+              e.employee_code, e.full_name, e.email, e.department, e.department_id,
+              e.role, e.password_hash, e.must_change_password, e.is_active
+       FROM employees e
+       JOIN companies c ON c.id = e.tenant_id
+       WHERE UPPER(c.tenant_code) = ?
+         AND (LOWER(e.employee_code) = ? OR LOWER(e.email) = ?)
+       LIMIT 1`
+    : `SELECT e.id, e.tenant_id, c.tenant_code, c.name AS company_name,
+              c.status AS company_status, c.subscription_status,
+              e.employee_code, e.full_name, e.email, e.department, e.department_id,
+              e.role, e.password_hash, e.must_change_password, e.is_active
+       FROM employees e
+       JOIN companies c ON c.id = e.tenant_id
+       WHERE LOWER(e.employee_code) = ? OR LOWER(e.email) = ?
+       LIMIT 1`;
+
+  const params = tenantCode ? [tenantCode, identifier, identifier] : [identifier, identifier];
+  const row = await d1First<EmployeeLoginRow>(sql, params);
+
+  if (!row || !row.is_active) {
+    await logLoginActivity({
+      tenantId: row?.tenant_id ?? null,
+      actorScope: "customer",
+      actorId: row?.id ?? null,
+      actorRole: row?.role ?? null,
+      eventType: "failed_login",
+      request,
+    });
     return NextResponse.json(
-      { error: 'Invalid Employee ID / email or password.' },
+      { error: "Invalid Employee ID / work email or password." },
       { status: 401 }
     );
   }
 
-  if (expectedRole && user.role !== expectedRole) {
+  if (row.company_status !== "active") {
     return NextResponse.json(
       {
-        error: `This account is registered as "${user.role.replace('_', ' ')}". Please switch to that role tab to sign in.`,
+        error: `Company account (${row.company_name}) is currently ${row.company_status}. Please contact your administrator.`,
       },
       { status: 403 }
     );
   }
 
-  const redirectTo = getPostLoginRoute(user);
-  const response = NextResponse.json({ user, redirectTo });
+  if (row.subscription_status === "expired" || row.subscription_status === "cancelled") {
+    return NextResponse.json(
+      { error: "Company subscription has expired. Please contact the SaaS provider." },
+      { status: 403 }
+    );
+  }
 
-  response.cookies.set(SESSION_COOKIE_NAME, encodeSession(user), {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
-    maxAge: 60 * 60 * 12, // 12 hours
+  const valid = await verifyPassword(password, row.password_hash);
+  if (!valid) {
+    await logLoginActivity({
+      tenantId: row.tenant_id,
+      actorScope: "customer",
+      actorId: row.id,
+      actorRole: row.role,
+      eventType: "failed_login",
+      request,
+    });
+    return NextResponse.json(
+      { error: "Invalid Employee ID / work email or password." },
+      { status: 401 }
+    );
+  }
+
+  if (expectedRole && row.role !== expectedRole) {
+    return NextResponse.json(
+      {
+        error: `This account is registered as "${row.role.replace("_", " ")}". Please switch to that role tab.`,
+      },
+      { status: 403 }
+    );
+  }
+
+  const session: CustomerSession = {
+    scope: "customer",
+    id: row.id,
+    tenantId: row.tenant_id,
+    tenantCode: row.tenant_code,
+    companyName: row.company_name,
+    employeeCode: row.employee_code,
+    fullName: row.full_name,
+    email: row.email,
+    department: row.department ?? "",
+    departmentId: row.department_id ?? null,
+    role: row.role,
+    mustChangePassword: Boolean(row.must_change_password),
+    exp: Date.now() + SESSION_TTL_SECONDS * 1000,
+  };
+
+  const token = await signSessionToken(session);
+  const redirectTo = session.mustChangePassword
+    ? "/reset-password"
+    : CUSTOMER_ROLE_HOME[session.role];
+
+  await logLoginActivity({
+    tenantId: session.tenantId,
+    actorScope: "customer",
+    actorId: session.id,
+    actorRole: session.role,
+    eventType: "login",
+    request,
   });
 
+  const response = NextResponse.json({ user: session, redirectTo });
+  response.cookies.set(CRM_SESSION_COOKIE, token, buildSessionCookieOptions());
   return response;
 }

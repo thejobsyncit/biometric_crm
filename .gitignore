@@ -38,6 +38,7 @@ yarn-error.log*
 
 # local runtime store
 /.data/
+/dist-electron/
 
 # typescript
 *.tsbuildinfo
@@ -51,3 +52,7 @@ vitest.config.ts
 *.test.tsx
 *.spec.ts
 *.spec.tsx
+/dist/
+.vinext/
+.cloudflare/
+/dist-electron-provider/

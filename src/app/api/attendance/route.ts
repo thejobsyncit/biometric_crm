@@ -1,133 +1,91 @@
-import { NextResponse } from 'next/server';
-import { getCurrentSessionUser } from '@/lib/auth/server-auth';
-import { BreakInterval, DailyAttendanceRecord, VerifyMode } from '@/lib/crm-types';
-import { readCrmStore, updateCrmStore } from '@/lib/db/crm-store';
-
-function ensureEmployeeAttendance(
-  map: Record<string, DailyAttendanceRecord[]>,
-  employeeCode: string
-): DailyAttendanceRecord[] {
-  if (!map[employeeCode] || map[employeeCode].length === 0) {
-    map[employeeCode] = [
-      {
-        id: `att-${employeeCode}-today`,
-        shiftDate: '2026-12-15',
-        checkInAt: '09:00 AM',
-        checkOutAt: null,
-        verifyMode: 'web_crm',
-        grossWorkMins: 240,
-        totalBreakMins: 0,
-        netWorkMins: 240,
-        status: 'present',
-        breaks: [],
-      },
-    ];
-  }
-  return map[employeeCode];
-}
+import { NextResponse } from "next/server";
+import { requireCustomerAuth } from "@/lib/auth/guards";
+import { d1All, d1First, d1Run } from "@/lib/db/d1";
 
 export async function GET() {
-  const session = await getCurrentSessionUser();
-  const employeeCode = session?.employeeCode ?? 'EMP-0014';
-  const store = readCrmStore();
-  const records = store.attendanceByEmployee[employeeCode] ?? [
-    {
-      id: `att-${employeeCode}-today`,
-      shiftDate: '2026-12-15',
-      checkInAt: '09:00 AM',
-      checkOutAt: null,
-      verifyMode: 'web_crm' as VerifyMode,
-      grossWorkMins: 240,
-      totalBreakMins: 0,
-      netWorkMins: 240,
-      status: 'present' as const,
-      breaks: [],
-    },
-  ];
-  const regularizations = store.regularizations.filter((r) => r.employeeCode === employeeCode);
+  const auth = await requireCustomerAuth();
+  if ("error" in auth) return auth.error;
+  const { session } = auth;
 
-  return NextResponse.json({ employeeCode, records, regularizations });
+  const isHrOrAdmin = session.role === "hr_admin" || session.role === "super_admin";
+
+  const [records, regularizations] = await Promise.all([
+    d1All(
+      isHrOrAdmin
+        ? `SELECT a.id, a.shift_date AS shiftDate, a.check_in_at AS checkInAt, a.check_out_at AS checkOutAt,
+                  COALESCE(a.check_in_verify_mode, 'unknown') AS verifyMode,
+                  a.gross_work_mins AS grossWorkMins, a.total_break_mins AS totalBreakMins,
+                  a.net_work_mins AS netWorkMins, a.late_by_mins AS lateByMins, a.status,
+                  e.employee_code AS employeeCode, e.full_name AS fullName
+           FROM attendance_daily a
+           JOIN employees e ON e.id = a.employee_id
+           WHERE a.tenant_id = ?
+           ORDER BY a.shift_date DESC LIMIT 100`
+        : `SELECT id, shift_date AS shiftDate, check_in_at AS checkInAt, check_out_at AS checkOutAt,
+                  COALESCE(check_in_verify_mode, 'unknown') AS verifyMode,
+                  gross_work_mins AS grossWorkMins, total_break_mins AS totalBreakMins,
+                  net_work_mins AS netWorkMins, late_by_mins AS lateByMins, status
+           FROM attendance_daily
+           WHERE tenant_id = ? AND employee_id = ?
+           ORDER BY shift_date DESC LIMIT 60`,
+      isHrOrAdmin ? [session.tenantId] : [session.tenantId, session.id]
+    ),
+    d1All(
+      isHrOrAdmin
+        ? `SELECT id, employee_id AS employeeId, attendance_daily_id AS attendanceDailyId,
+                  requested_check_in AS requestedCheckIn, requested_check_out AS requestedCheckOut,
+                  reason, status, reviewer_note AS reviewerNote, created_at AS createdAt
+           FROM attendance_regularizations WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 50`
+        : `SELECT id, employee_id AS employeeId, attendance_daily_id AS attendanceDailyId,
+                  requested_check_in AS requestedCheckIn, requested_check_out AS requestedCheckOut,
+                  reason, status, reviewer_note AS reviewerNote, created_at AS createdAt
+           FROM attendance_regularizations WHERE tenant_id = ? AND employee_id = ? ORDER BY created_at DESC LIMIT 30`,
+      isHrOrAdmin ? [session.tenantId] : [session.tenantId, session.id]
+    ),
+  ]);
+
+  return NextResponse.json({ records, regularizations });
 }
 
 export async function POST(request: Request) {
-  const session = await getCurrentSessionUser();
-  const employeeCode = session?.employeeCode ?? 'EMP-0014';
+  const auth = await requireCustomerAuth();
+  if ("error" in auth) return auth.error;
+  const { session } = auth;
 
-  let body: {
-    action?: 'toggle_break' | 'biometric_punch' | 'regularize';
-    shiftDate?: string;
-    requestedOut?: string;
-    reason?: string;
-  };
-
+  let body: { action?: string; shiftDate?: string; requestedOut?: string; reason?: string };
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-  if (body.action === 'toggle_break') {
-    const result = updateCrmStore((store) => {
-      const list = ensureEmployeeAttendance(store.attendanceByEmployee, employeeCode);
-      const today = list[0];
-      const lastBreak = today.breaks[today.breaks.length - 1];
-      const currentlyOnBreak = Boolean(lastBreak && lastBreak.endAt === null);
-
-      if (!currentlyOnBreak) {
-        const newBreak: BreakInterval = {
-          id: `brk-${Date.now()}`,
-          startAt: nowTime,
-          endAt: null,
-          durationMins: 0,
-          source: 'web_crm',
-        };
-        today.breaks.push(newBreak);
-      } else {
-        lastBreak.endAt = nowTime;
-        lastBreak.durationMins = 15;
-        today.totalBreakMins = today.breaks.reduce((sum, b) => sum + b.durationMins, 0);
-        today.netWorkMins = Math.max(0, today.grossWorkMins - today.totalBreakMins);
-      }
-
-      return { today, onBreak: !currentlyOnBreak };
-    });
-
-    return NextResponse.json(result);
-  }
-
-  if (body.action === 'biometric_punch') {
-    const today = updateCrmStore((store) => {
-      const list = ensureEmployeeAttendance(store.attendanceByEmployee, employeeCode);
-      list[0].checkInAt = nowTime;
-      list[0].verifyMode = 'fingerprint';
-      list[0].status = 'present';
-      return list[0];
-    });
-    return NextResponse.json({ today, punchedAt: nowTime });
-  }
-
-  if (body.action === 'regularize') {
-    if (!body.shiftDate || !body.reason?.trim()) {
-      return NextResponse.json({ error: 'shiftDate and reason are required.' }, { status: 400 });
+  // Employees cannot directly mutate biometric attendance; only regularization requests are allowed
+  if (body.action === "regularize") {
+    const shiftDate = (body.shiftDate ?? "").trim();
+    const reason = (body.reason ?? "").trim();
+    if (!shiftDate || !reason) {
+      return NextResponse.json({ error: "shiftDate and reason are required." }, { status: 400 });
     }
 
-    const regularizations = updateCrmStore((store) => {
-      store.regularizations.unshift({
-        id: `reg-${Date.now()}`,
-        employeeCode,
-        shiftDate: body.shiftDate!,
-        requestedOut: body.requestedOut ?? '18:00',
-        reason: body.reason!.trim(),
-        status: 'pending',
-        createdAt: new Date().toISOString(),
-      });
-      return store.regularizations.filter((r) => r.employeeCode === employeeCode);
-    });
+    const daily = await d1First<{ id: string }>(
+      `SELECT id FROM attendance_daily WHERE tenant_id = ? AND employee_id = ? AND shift_date = ? LIMIT 1`,
+      [session.tenantId, session.id, shiftDate]
+    );
+    if (!daily) {
+      return NextResponse.json({ error: "Attendance record not found for that date." }, { status: 404 });
+    }
 
-    return NextResponse.json({ regularizations }, { status: 201 });
+    const id = `reg-${crypto.randomUUID().slice(0, 8)}`;
+    await d1Run(
+      `INSERT INTO attendance_regularizations (id, tenant_id, attendance_daily_id, employee_id, requested_check_out, reason, status)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
+      [id, session.tenantId, daily.id, session.id, body.requestedOut ? `${shiftDate}T${body.requestedOut}:00Z` : null, reason]
+    );
+    return NextResponse.json({ ok: true, id }, { status: 201 });
   }
 
-  return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 });
+  return NextResponse.json(
+    { error: "Direct attendance modification is disabled. Use biometric terminals or submit a regularization request." },
+    { status: 403 }
+  );
 }

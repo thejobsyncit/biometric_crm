@@ -24,7 +24,7 @@ loadEnvLocal();
 
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
 const databaseId = process.env.CLOUDFLARE_D1_DATABASE_ID;
-const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+const apiToken = process.env.CLOUDFLARE_D1_API_TOKEN || process.env.CLOUDFLARE_API_TOKEN;
 
 if (!accountId || !databaseId || !apiToken) {
   console.error("Missing CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, or CLOUDFLARE_API_TOKEN.");

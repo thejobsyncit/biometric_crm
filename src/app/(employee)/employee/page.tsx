@@ -1,331 +1,364 @@
-'use client';
+"use client";
 
-import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { INITIAL_ATTENDANCE, BreakInterval } from '@/lib/crm-types';
-import {
-  enrollDeviceBiometric,
-  getStoredCredentials,
-  getWebAuthnStatus,
-  verifyDeviceBiometric,
-} from '@/lib/auth/webauthn-client';
+import { useEffect, useState } from "react";
+import { PrintablePayslipModal, type PrintablePayslip } from "@/components/ui/PrintablePayslipModal";
 
-export default function EmployeeDashboardPage() {
-  const [employeeCode, setEmployeeCode] = useState('EMP-0014');
-  const [employeeName, setEmployeeName] = useState('Rohit Sharma');
-  const [today, setToday] = useState(INITIAL_ATTENDANCE[0]);
-  const [onBreak, setOnBreak] = useState(false);
-  const [bioSupported, setBioSupported] = useState(true);
-  const [bioWarning, setBioWarning] = useState<string | null>(null);
-  const [bioEnrolledCount, setBioEnrolledCount] = useState(0);
-  const [bioBusy, setBioBusy] = useState(false);
-  const [bioMessage, setBioMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+interface EmployeeOverview {
+  profile: {
+    employee_code: string;
+    full_name: string;
+    email: string;
+    department: string | null;
+    designation: string | null;
+    joined_on: string;
+    company_name: string;
+    tenant_code: string;
+    shift_name: string | null;
+  } | null;
+  todayAttendance: {
+    shift_date: string;
+    check_in_at: string | null;
+    check_out_at: string | null;
+    check_in_verify_mode: string | null;
+    net_work_mins: number;
+    late_by_mins: number;
+    status: string;
+  } | null;
+  monthlySummary: {
+    month: string;
+    presentDays: number;
+    halfDays: number;
+    lateDays: number;
+    totalNetHours: number;
+  };
+  attendanceHistory: {
+    id: string;
+    shift_date: string;
+    check_in_at: string | null;
+    check_out_at: string | null;
+    check_in_verify_mode: string | null;
+    net_work_mins: number;
+    late_by_mins: number;
+    status: string;
+  }[];
+  leaveBalances: {
+    id: string;
+    leave_type_id: string;
+    code: string;
+    name: string;
+    allocated_days: number;
+    used_days: number;
+    remaining_days: number;
+  }[];
+  leaveRequests: {
+    id: string;
+    leave_code: string;
+    start_date: string;
+    end_date: string;
+    total_days: number;
+    reason: string | null;
+    status: string;
+    forwarded_to_hr: number;
+  }[];
+  leaveTypes: { id: string; code: string; name: string }[];
+  tickets: { id: string; ticket_number: string; category: string; subject: string; status: string; resolution_note: string | null }[];
+  payslips: { id: string; month_key: string; gross_salary: number; lop_deduction: number; net_salary: number }[];
+}
+
+export default function EmployeeWorkspacePage() {
+  const [data, setData] = useState<EmployeeOverview | null>(null);
+  const [selectedPayslip, setSelectedPayslip] = useState<PrintablePayslip | null>(null);
+  const [tab, setTab] = useState<"dashboard" | "attendance" | "leaves" | "profile" | "support">("dashboard");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Leave apply state
+  const [leaveTypeId, setLeaveTypeId] = useState("lt-cl");
+  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
+  const [endDate, setEndDate] = useState(new Date().toISOString().slice(0, 10));
+  const [leaveReason, setLeaveReason] = useState("");
+
+  // Support ticket state
+  const [ticketCategory, setTicketCategory] = useState("attendance");
+  const [ticketSubject, setTicketSubject] = useState("");
+  const [ticketDesc, setTicketDesc] = useState("");
+
+  async function load() {
+    const res = await fetch("/api/crm/employee/overview");
+    if (res.ok) {
+      const json = (await res.json()) as EmployeeOverview;
+      setData(json);
+      if (json.leaveTypes[0]) setLeaveTypeId(json.leaveTypes[0].id);
+    }
+  }
 
   useEffect(() => {
-    const status = getWebAuthnStatus();
-    setBioSupported(status.supported);
-    setBioWarning(status.reason ?? null);
-
-    fetch('/api/auth/me')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        const code = data?.user?.employeeCode ?? 'EMP-0014';
-        const name = data?.user?.fullName ?? 'Rohit Sharma';
-        setEmployeeCode(code);
-        setEmployeeName(name);
-        setBioEnrolledCount(
-          getStoredCredentials().filter((c) => c.employeeCode === code).length
-        );
-      })
-      .catch(() => {});
-
-    fetch('/api/attendance')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (Array.isArray(data?.records) && data.records[0]) {
-          const row = data.records[0];
-          setToday(row);
-          const last = row.breaks?.[row.breaks.length - 1];
-          setOnBreak(Boolean(last && last.endAt === null));
-        }
-      })
-      .catch(() => {});
+    load();
   }, []);
 
-  const handleEnrollBiometric = async () => {
-    setBioBusy(true);
-    setBioMessage(null);
-    try {
-      await enrollDeviceBiometric(employeeCode, employeeName);
-      const count = getStoredCredentials().filter(
-        (c) => c.employeeCode === employeeCode
-      ).length;
-      setBioEnrolledCount(count);
-      setBioMessage({
-        type: 'ok',
-        text: `Phone Fingerprint / Face ID enrolled for ${employeeCode}. You can now punch in and sign in biometrically.`,
-      });
-    } catch (err) {
-      setBioMessage({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Unable to enroll biometric.',
-      });
-    } finally {
-      setBioBusy(false);
-    }
-  };
-
-  const handleBiometricPunch = async () => {
-    setBioBusy(true);
-    setBioMessage(null);
-    try {
-      await verifyDeviceBiometric(employeeCode);
-      const res = await fetch('/api/attendance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'biometric_punch' }),
-      });
-      const data = await res.json();
-      if (res.ok && data.today) {
-        setToday(data.today);
-        setBioMessage({
-          type: 'ok',
-          text: `Verified via mobile Fingerprint / Face ID at ${data.punchedAt}.`,
-        });
-      }
-    } catch (err) {
-      setBioMessage({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Biometric verification failed.',
-      });
-    } finally {
-      setBioBusy(false);
-    }
-  };
-
-  const handleToggleBreak = async () => {
-    const res = await fetch('/api/attendance', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'toggle_break' }),
+  async function submitLeave(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/crm/leaves", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ leaveTypeId, startDate, endDate, reason: leaveReason }),
     });
-    const data = await res.json();
-    if (res.ok && data.today) {
-      setToday(data.today);
-      setOnBreak(Boolean(data.onBreak));
+    const json = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setLeaveReason("");
+      setNotice("Leave request submitted.");
+      load();
+    } else {
+      setNotice(json.error ?? "Failed to apply for leave.");
     }
-  };
+  }
+
+  async function submitTicket(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/crm/support", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ category: ticketCategory, subject: ticketSubject, description: ticketDesc }),
+    });
+    const json = (await res.json()) as { ticketNumber?: string; error?: string };
+    if (res.ok) {
+      setTicketSubject("");
+      setTicketDesc("");
+      setNotice(`Support ticket ${json.ticketNumber} created.`);
+      load();
+    } else {
+      setNotice(json.error ?? "Failed to create support ticket.");
+    }
+  }
+
+  if (!data) {
+    return <div className="p-8 text-sm text-[#64748B]">Loading Employee Workspace...</div>;
+  }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2
-            className="text-[26px] leading-tight font-bold tracking-tight text-[#071F45]"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            Today&apos;s Biometric Shift Overview
-          </h2>
-          <p className="text-[14px] text-[#64748B] mt-1">
-            Synced directly from Main Gate Biometric Terminal • <span className="tabular-nums">{today.shiftDate}</span>
-          </p>
-        </div>
-
-        <button
-          onClick={handleToggleBreak}
-          className={`h-11 px-5 rounded-lg text-[13px] font-semibold tracking-wide text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 transition-colors ${
-            onBreak
-              ? 'bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-600'
-              : 'bg-[#057B95] hover:bg-[#04667C] focus-visible:ring-[#057B95]'
-          }`}
-        >
-          {onBreak ? 'End Optional Break' : 'Start Optional Break'}
-        </button>
+      <div>
+        <h1 className="text-2xl font-bold text-[#071F45]">
+          Welcome, {data.profile?.full_name}
+        </h1>
+        <p className="text-[13px] text-[#64748B]">
+          {data.profile?.employee_code} · {data.profile?.department} · {data.profile?.designation}
+        </p>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] uppercase tracking-wider text-[#64748B] font-semibold">
-            Biometric Check-In
-          </p>
-          <p
-            className="text-[26px] font-bold text-[#071F45] mt-2 leading-none tabular-nums"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            {today.checkInAt}
-          </p>
-          <p className="text-[12px] text-[#64748B] mt-2 capitalize">
-            Verified via {today.verifyMode}
-          </p>
+      {notice && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-[13px] font-medium text-[#071F45]">
+          {notice}
         </div>
+      )}
 
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] uppercase tracking-wider text-[#64748B] font-semibold">
-            Net Working Time
-          </p>
-          <p
-            className="text-[26px] font-bold text-[#057B95] mt-2 leading-none tabular-nums"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-[#E2E8F0]">
+        {(
+          [
+            ["dashboard", "Dashboard & Summary"],
+            ["attendance", "Attendance History"],
+            ["leaves", "Leaves & Balances"],
+            ["profile", "Profile & Payslips"],
+            ["support", "Help & Support"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`px-4 py-2 text-[13px] font-semibold border-b-2 transition-colors ${
+              tab === id ? "border-[#057B95] text-[#071F45]" : "border-transparent text-[#64748B]"
+            }`}
           >
-            {Math.floor(today.netWorkMins / 60)}h {today.netWorkMins % 60}m
-          </p>
-          <p className="text-[12px] text-[#64748B] mt-2">Excludes optional breaks</p>
-        </div>
-
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] uppercase tracking-wider text-[#64748B] font-semibold">
-            Optional Breaks Taken
-          </p>
-          <p
-            className="text-[26px] font-bold text-[#1E293B] mt-2 leading-none tabular-nums"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            {today.totalBreakMins} mins
-          </p>
-          <p className="text-[12px] text-[#64748B] mt-2">
-            {onBreak ? 'Currently on break' : `${today.breaks.length} interval(s) logged`}
-          </p>
-        </div>
-
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] uppercase tracking-wider text-[#64748B] font-semibold">
-            Daily Work Report
-          </p>
-          <p
-            className="text-[26px] font-bold text-amber-600 mt-2 leading-none"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            Draft Open
-          </p>
-          <Link
-            href="/employee/work-reports"
-            className="text-[12px] text-[#057B95] font-semibold hover:text-[#04667C] hover:underline mt-2 inline-block"
-          >
-            Complete before checkout →
-          </Link>
-        </div>
+            {label}
+          </button>
+        ))}
       </div>
 
-      {/* Mobile Biometric Terminal (Fingerprint / Face ID) */}
-      <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3
-              className="text-[15px] font-bold text-[#071F45]"
-              style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-            >
-              Mobile Biometric Terminal (Fingerprint / Face ID)
-            </h3>
-            <p className="text-[12px] text-[#64748B] mt-0.5">
-              Use your phone&apos;s native Touch ID, Face ID, or Android Fingerprint via WebAuthn.
-            </p>
+      {tab === "dashboard" && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <Card label="Today Check-In" value={data.todayAttendance?.check_in_at?.slice(11, 16) ?? "Not Punched"} />
+            <Card label="Today Check-Out" value={data.todayAttendance?.check_out_at?.slice(11, 16) ?? "Active"} />
+            <Card label={`Present (${data.monthlySummary.month})`} value={`${data.monthlySummary.presentDays} days`} accent="text-emerald-700" />
+            <Card label="Monthly Net Hours" value={`${data.monthlySummary.totalNetHours}h`} accent="text-[#057B95]" />
           </div>
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
-              bioEnrolledCount > 0
-                ? 'bg-emerald-50 text-[#047857] border-emerald-200'
-                : 'bg-[#F3F4F6] text-[#475569] border-[#E2E8F0]'
-            }`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                bioEnrolledCount > 0 ? 'bg-[#047857]' : 'bg-[#64748B]'
-              }`}
-            />
-            {bioEnrolledCount > 0
-              ? `${bioEnrolledCount} device credential(s) enrolled`
-              : 'Not enrolled on this device'}
-          </span>
+
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5">
+            <h2 className="font-bold text-[15px] mb-3">Leave Balances</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {data.leaveBalances.map((lb) => (
+                <div key={lb.id} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+                  <p className="text-xs font-bold text-[#057B95]">{lb.code} · {lb.name}</p>
+                  <p className="mt-1 text-xl font-bold text-[#071F45]">{lb.remaining_days} <span className="text-xs font-normal text-[#64748B]">/ {lb.allocated_days} days left</span></p>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
+      )}
 
-        {!bioSupported && bioWarning && (
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] font-medium text-amber-900">
-            {bioWarning}
-          </p>
-        )}
-
-        {bioMessage && (
-          <p
-            className={`rounded-lg border px-3.5 py-2.5 text-[12px] font-medium ${
-              bioMessage.type === 'ok'
-                ? 'border-emerald-200 bg-emerald-50 text-[#047857]'
-                : 'border-rose-200 bg-rose-50 text-rose-700'
-            }`}
-          >
-            {bioMessage.text}
-          </p>
-        )}
-
-        <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            onClick={handleEnrollBiometric}
-            disabled={!bioSupported || bioBusy}
-            className="h-10 px-4 rounded-lg border border-[#E2E8F0] bg-[#F3F4F6] hover:bg-[#E2E8F0]/70 text-[#071F45] text-[13px] font-semibold transition-colors disabled:opacity-50"
-          >
-            Enroll Phone Fingerprint / Face ID
-          </button>
-          <button
-            type="button"
-            onClick={handleBiometricPunch}
-            disabled={!bioSupported || bioBusy || bioEnrolledCount === 0}
-            className="h-10 px-4 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold transition-colors disabled:opacity-50"
-          >
-            Verify &amp; Punch In with Biometric
-          </button>
-        </div>
-      </div>
-
-      {/* Break Intervals Table */}
-      <div className="bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-xs">
-        <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
-          <h3
-            className="text-[15px] font-bold text-[#071F45]"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            Today&apos;s Break Intervals
-          </h3>
-          <span className="px-2.5 py-1 rounded-full bg-[#F3F4F6] text-[12px] font-semibold text-[#475569]">
-            Policy: Optional (Max 60 mins)
-          </span>
-        </div>
-        <div className="overflow-x-auto">
+      {tab === "attendance" && (
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden">
+          <div className="px-5 py-3 border-b border-[#E2E8F0] flex justify-between items-center">
+            <span className="font-bold text-[14px]">Biometric Attendance History (Read-Only)</span>
+            <span className="text-xs text-[#64748B]">Captured directly from authorized terminals</span>
+          </div>
           <table className="w-full text-[13px] text-left">
-            <thead className="bg-[#F8FAFC] text-[#475569] border-b border-[#E2E8F0]">
+            <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
               <tr>
-                <th className="px-5 py-3 font-semibold">Start</th>
-                <th className="px-5 py-3 font-semibold">End</th>
-                <th className="px-5 py-3 font-semibold">Duration</th>
-                <th className="px-5 py-3 font-semibold">Source</th>
+                <th className="px-4 py-2.5">Date</th>
+                <th className="px-4 py-2.5">Check-In</th>
+                <th className="px-4 py-2.5">Check-Out</th>
+                <th className="px-4 py-2.5">Mode</th>
+                <th className="px-4 py-2.5">Late (min)</th>
+                <th className="px-4 py-2.5">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0]">
-              {today.breaks.map((brk) => (
-                <tr key={brk.id} className="hover:bg-[#F8FAFC]/60 transition-colors">
-                  <td className="px-5 py-3.5 font-medium text-[#1E293B] tabular-nums">{brk.startAt}</td>
-                  <td className="px-5 py-3.5 text-[#475569] tabular-nums">
-                    {brk.endAt ?? (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                        In Progress
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-5 py-3.5 font-semibold text-[#071F45] tabular-nums">
-                    {brk.durationMins} mins
-                  </td>
-                  <td className="px-5 py-3.5">
-                    <span className="px-2 py-0.5 rounded-md bg-[#F3F4F6] text-[11px] font-semibold uppercase tracking-wide font-mono text-[#475569]">
-                      {brk.source}
-                    </span>
-                  </td>
+              {data.attendanceHistory.map((r) => (
+                <tr key={r.id}>
+                  <td className="px-4 py-2.5 font-mono font-semibold">{r.shift_date}</td>
+                  <td className="px-4 py-2.5 font-mono">{r.check_in_at?.slice(11, 16) ?? "—"}</td>
+                  <td className="px-4 py-2.5 font-mono">{r.check_out_at?.slice(11, 16) ?? "—"}</td>
+                  <td className="px-4 py-2.5 uppercase text-xs font-mono">{r.check_in_verify_mode ?? "—"}</td>
+                  <td className="px-4 py-2.5">{r.late_by_mins}</td>
+                  <td className="px-4 py-2.5 capitalize font-semibold">{r.status}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      </div>
+      )}
+
+      {tab === "leaves" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={submitLeave} className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+            <h2 className="font-bold text-[15px]">Apply for Leave</h2>
+            <select value={leaveTypeId} onChange={(e) => setLeaveTypeId(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
+              {data.leaveTypes.map((lt) => (
+                <option key={lt.id} value={lt.id}>{lt.code} — {lt.name}</option>
+              ))}
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className="h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+              <input type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} className="h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+            </div>
+            <textarea required value={leaveReason} onChange={(e) => setLeaveReason(e.target.value)} placeholder="Reason for leave..." rows={3} className="w-full rounded-lg border border-[#E2E8F0] p-3 text-[13px]" />
+            <button type="submit" className="w-full h-10 rounded-lg bg-[#057B95] text-white text-[13px] font-semibold">
+              Submit Leave Request
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+            <h2 className="font-bold text-[15px]">Leave History &amp; Status</h2>
+            {data.leaveRequests.length === 0 && <p className="text-[13px] text-[#64748B]">No leave applications yet.</p>}
+            {data.leaveRequests.map((lr) => (
+              <div key={lr.id} className="rounded-xl border border-[#E2E8F0] p-3.5 flex justify-between items-center">
+                <div>
+                  <p className="font-semibold text-[13.5px]">{lr.leave_code} · {lr.start_date} to {lr.end_date} ({lr.total_days}d)</p>
+                  <p className="text-xs text-[#64748B]">{lr.reason}</p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold capitalize">
+                  {lr.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === "profile" && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-2 text-[13px]">
+            <h2 className="font-bold text-[15px] mb-2">Personal Profile</h2>
+            <p><strong>Employee ID:</strong> {data.profile?.employee_code}</p>
+            <p><strong>Full Name:</strong> {data.profile?.full_name}</p>
+            <p><strong>Work Email:</strong> {data.profile?.email}</p>
+            <p><strong>Company:</strong> {data.profile?.company_name} ({data.profile?.tenant_code})</p>
+            <p><strong>Department:</strong> {data.profile?.department ?? "—"}</p>
+            <p><strong>Designation:</strong> {data.profile?.designation ?? "—"}</p>
+            <p><strong>Shift:</strong> {data.profile?.shift_name ?? "General Shift"}</p>
+            <p><strong>Joined On:</strong> {data.profile?.joined_on}</p>
+          </div>
+
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+            <h2 className="font-bold text-[15px]">My Payslips</h2>
+            {data.payslips.length === 0 && <p className="text-[13px] text-[#64748B]">No payslips generated yet.</p>}
+            {data.payslips.map((ps) => (
+              <div key={ps.id} className="rounded-xl border border-[#E2E8F0] p-3 flex justify-between items-center text-[13px]">
+                <span className="font-semibold">{ps.month_key}</span>
+                <div className="flex items-center gap-3">
+                  <span>Net: <strong className="text-emerald-700">₹{ps.net_salary.toLocaleString()}</strong></span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedPayslip({
+                        ...ps,
+                        employee_code: data.profile?.employee_code,
+                        full_name: data.profile?.full_name,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded bg-[#057B95] text-white text-xs font-semibold"
+                  >
+                    Print / PDF
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {selectedPayslip && (
+        <PrintablePayslipModal
+          payslip={selectedPayslip}
+          companyName={data.profile?.company_name}
+          onClose={() => setSelectedPayslip(null)}
+        />
+      )}
+
+      {tab === "support" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={submitTicket} className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+            <h2 className="font-bold text-[15px]">Raise Support Ticket</h2>
+            <select value={ticketCategory} onChange={(e) => setTicketCategory(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
+              <option value="attendance">Attendance / Biometric Punch</option>
+              <option value="payroll">Payroll / Payslip</option>
+              <option value="technical">App / Login Issue</option>
+              <option value="general">General HR Query</option>
+            </select>
+            <input required value={ticketSubject} onChange={(e) => setTicketSubject(e.target.value)} placeholder="Subject" className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+            <textarea required value={ticketDesc} onChange={(e) => setTicketDesc(e.target.value)} placeholder="Describe your issue..." rows={3} className="w-full rounded-lg border border-[#E2E8F0] p-3 text-[13px]" />
+            <button type="submit" className="w-full h-10 rounded-lg bg-[#057B95] text-white text-[13px] font-semibold">
+              Submit Ticket
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+            <h2 className="font-bold text-[15px]">My Support Tickets</h2>
+            {data.tickets.length === 0 && <p className="text-[13px] text-[#64748B]">No support tickets raised yet.</p>}
+            {data.tickets.map((t) => (
+              <div key={t.id} className="rounded-xl border border-[#E2E8F0] p-3.5 flex justify-between items-start">
+                <div>
+                  <p className="font-semibold text-[13.5px]"><span className="font-mono text-xs text-[#057B95] mr-2">{t.ticket_number}</span>{t.subject}</p>
+                  {t.resolution_note && <p className="text-xs text-emerald-700 mt-1">Resolution: {t.resolution_note}</p>}
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold capitalize">{t.status}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Card({ label, value, accent = "text-[#071F45]" }: { label: string; value: string; accent?: string }) {
+  return (
+    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">{label}</p>
+      <p className={`mt-1 text-xl font-bold tabular-nums ${accent}`}>{value}</p>
     </div>
   );
 }
