@@ -61,6 +61,10 @@ export function updateStorePassword(employeeCode: string, newPassword: string): 
 }
 
 export async function getCurrentSessionUser(): Promise<SessionUser | null> {
-  const cookieStore = await cookies();
-  return decodeSession(cookieStore.get(SESSION_COOKIE_NAME)?.value);
+  try {
+    const cookieStore = await cookies();
+    return decodeSession(cookieStore.get(SESSION_COOKIE_NAME)?.value);
+  } catch {
+    return null;
+  }
 }

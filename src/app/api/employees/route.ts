@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentSessionUser } from '@/lib/auth/server-auth';
-import { EmployeeRecord, UserRole } from '@/lib/crm-types';
+import { EmployeeRecord, getNextEmployeeCode, UserRole } from '@/lib/crm-types';
 import { readCrmStore, updateCrmStore } from '@/lib/db/crm-store';
 
 export async function GET() {
@@ -35,8 +35,7 @@ export async function POST(request: Request) {
   const tempPassword = (body.tempPassword ?? '').trim() || 'Welcome@123';
 
   const result = updateCrmStore((store) => {
-    const nextAutoCode = `EMP-${String(store.employees.length + 20).padStart(4, '0')}`;
-    const employeeCode = (body.employeeCode ?? '').trim() || nextAutoCode;
+    const employeeCode = getNextEmployeeCode(store.employees);
 
     if (store.employees.some((e) => e.employeeCode.toLowerCase() === employeeCode.toLowerCase())) {
       return { error: `Employee ID ${employeeCode} already exists.` };

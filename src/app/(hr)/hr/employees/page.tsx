@@ -1,16 +1,16 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { EmployeeRecord, INITIAL_EMPLOYEES, UserRole } from '@/lib/crm-types';
+import { EmployeeRecord, getNextEmployeeCode, INITIAL_EMPLOYEES, UserRole } from '@/lib/crm-types';
 
 export default function HrEmployeesProvisioningPage() {
   const [employees, setEmployees] = useState<EmployeeRecord[]>(INITIAL_EMPLOYEES);
-  const [customCode, setCustomCode] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [department, setDepartment] = useState('Production Line A');
   const [role, setRole] = useState<UserRole>('employee');
   const [deviceUserId, setDeviceUserId] = useState('');
+  const [tempPassword, setTempPassword] = useState('Welcome@123');
   const [createdNotice, setCreatedNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -23,7 +23,7 @@ export default function HrEmployeesProvisioningPage() {
       .catch(() => {});
   }, []);
 
-  const nextAutoCode = `EMP-${String(employees.length + 20).padStart(4, '0')}`;
+  const nextAutoCode = getNextEmployeeCode(employees);
 
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,12 +35,12 @@ export default function HrEmployeesProvisioningPage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        employeeCode: customCode.trim() || undefined,
         fullName: fullName.trim(),
         email: email.trim(),
         department,
         role,
         deviceUserId: deviceUserId.trim() || null,
+        tempPassword: tempPassword.trim() || 'Welcome@123',
       }),
     });
 
@@ -54,10 +54,10 @@ export default function HrEmployeesProvisioningPage() {
     setCreatedNotice(
       `Issued ${data.employee.employeeCode} (${data.employee.fullName}) • Temp password: ${data.tempPassword}`
     );
-    setCustomCode('');
     setFullName('');
     setEmail('');
     setDeviceUserId('');
+    setTempPassword('Welcome@123');
   };
 
   const toggleActiveStatus = async (id: string) => {
@@ -109,14 +109,14 @@ export default function HrEmployeesProvisioningPage() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-[13px] font-semibold text-[#071F45] mb-1.5">
-              Employee ID (Optional override)
+              Employee ID (System Generated)
             </label>
             <input
               type="text"
-              value={customCode}
-              onChange={(e) => setCustomCode(e.target.value)}
-              placeholder={nextAutoCode}
-              className={`${inputClass} font-mono`}
+              value={nextAutoCode}
+              readOnly
+              aria-readonly="true"
+              className={`${inputClass} font-mono text-[#006D7D] cursor-not-allowed`}
             />
           </div>
 
@@ -185,6 +185,20 @@ export default function HrEmployeesProvisioningPage() {
               onChange={(e) => setDeviceUserId(e.target.value)}
               placeholder="e.g., 125"
               className={`${inputClass} font-mono`}
+            />
+          </div>
+
+          <div>
+            <label className="block text-[13px] font-semibold text-[#071F45] mb-1.5">
+              Temporary Password *
+            </label>
+            <input
+              type="text"
+              value={tempPassword}
+              onChange={(e) => setTempPassword(e.target.value)}
+              placeholder="Welcome@123"
+              className={`${inputClass} font-mono`}
+              required
             />
           </div>
         </div>

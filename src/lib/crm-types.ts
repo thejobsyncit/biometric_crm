@@ -237,3 +237,19 @@ export const INITIAL_SHIFTS: ShiftPolicy[] = [
     maxBreakMins: 45,
   },
 ];
+
+/**
+ * Generates the next continuous Employee ID (e.g. EMP-0022) across all records
+ * including exited/inactive employees so historical IDs are never reused.
+ */
+export function getNextEmployeeCode(employees: Pick<EmployeeRecord, 'employeeCode'>[]): string {
+  let maxNum = 0;
+  for (const emp of employees) {
+    const match = /^EMP-(\d+)$/i.exec(emp.employeeCode.trim());
+    if (match) {
+      const num = Number.parseInt(match[1], 10);
+      if (num > maxNum) maxNum = num;
+    }
+  }
+  return `EMP-${String(maxNum + 1).padStart(4, '0')}`;
+}
