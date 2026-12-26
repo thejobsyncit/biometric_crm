@@ -74,7 +74,7 @@ export async function GET() {
         [session.tenantId]
       ),
       d1All(
-        `SELECT id, ticket_number, category, priority, subject, status, resolution_note, created_at
+        `SELECT id, ticket_number, category, priority, subject, status, escalation_stage, resolution_note, created_at
          FROM support_tickets
          WHERE tenant_id = ? AND created_by_employee_id = ?
          ORDER BY created_at DESC`,

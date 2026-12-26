@@ -34,13 +34,56 @@ interface ManagerData {
   summary: { total: number; present: number; late: number; absent: number; pendingLeaves: number };
 }
 
+interface DeptTicket {
+  id: string;
+  ticket_number: string;
+  category: string;
+  priority: string;
+  subject: string;
+  description: string;
+  status: string;
+  escalation_stage: string;
+  reporter_name: string | null;
+  employee_code: string | null;
+  dept_head_note: string | null;
+  resolution_note: string | null;
+}
+
 export default function DepartmentManagerPage() {
   const [data, setData] = useState<ManagerData | null>(null);
+  const [tickets, setTickets] = useState<DeptTicket[]>([]);
+  const [ticketNotes, setTicketNotes] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
 
   async function load() {
-    const res = await fetch("/api/crm/manager");
-    if (res.ok) setData((await res.json()) as ManagerData);
+    const [mRes, tRes] = await Promise.all([
+      fetch("/api/crm/manager"),
+      fetch("/api/crm/support"),
+    ]);
+    if (mRes.ok) setData((await mRes.json()) as ManagerData);
+    if (tRes.ok) {
+      const tj = (await tRes.json()) as { tickets?: DeptTicket[] };
+      setTickets(tj.tickets ?? []);
+    }
+  }
+
+  async function actOnTicket(id: string, action: "forward_to_company_admin" | "resolve") {
+    const res = await fetch("/api/crm/support", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, action, note: ticketNotes[id] ?? "" }),
+    });
+    const json = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setNotice(
+        action === "forward_to_company_admin"
+          ? "Ticket forwarded to Company Admin."
+          : "Ticket resolved by Department Head."
+      );
+      load();
+    } else {
+      setNotice(json.error ?? "Unable to update ticket.");
+    }
   }
 
   useEffect(() => {
@@ -225,6 +268,69 @@ export default function DepartmentManagerPage() {
                 </span>
               )}
             </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Department Support Tickets (Stage 1: Dept Head) */}
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold text-[15px]">Department Support Tickets</h2>
+          <span className="text-xs text-[#64748B]">
+            Employee → Dept Head → Company Admin → Provider
+          </span>
+        </div>
+        {tickets.length === 0 && (
+          <p className="text-[13px] text-[#64748B]">No support tickets in your department.</p>
+        )}
+        {tickets.map((t) => (
+          <div key={t.id} className="rounded-xl border border-[#E2E8F0] p-4 space-y-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="font-semibold text-[13.5px]">
+                  <span className="font-mono text-xs text-[#057B95] mr-2">{t.ticket_number}</span>
+                  {t.subject}
+                </p>
+                <p className="text-[12px] text-[#64748B]">
+                  Raised by {t.reporter_name ?? "Employee"} ({t.employee_code ?? "—"}) • {t.category} • {t.priority}
+                </p>
+                <p className="text-[12px] text-[#1E293B] mt-1">{t.description}</p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-sky-50 text-[#057B95] text-xs font-semibold">
+                {t.escalation_stage === "department_head"
+                  ? "Action Needed (Dept Head)"
+                  : t.escalation_stage === "company_admin"
+                    ? "Forwarded to Company Admin"
+                    : t.escalation_stage === "provider"
+                      ? "Escalated to Provider"
+                      : "Resolved"}
+              </span>
+            </div>
+
+            {t.escalation_stage === "department_head" && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  value={ticketNotes[t.id] ?? ""}
+                  onChange={(e) => setTicketNotes((p) => ({ ...p, [t.id]: e.target.value }))}
+                  placeholder="Department Head note / resolution..."
+                  className="flex-1 min-w-[200px] h-9 rounded-lg border border-[#E2E8F0] px-3 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => actOnTicket(t.id, "forward_to_company_admin")}
+                  className="px-3 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold"
+                >
+                  Forward to Company Admin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => actOnTicket(t.id, "resolve")}
+                  className="px-3 h-9 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold"
+                >
+                  Resolve
+                </button>
+              </div>
+            )}
           </div>
         ))}
       </div>

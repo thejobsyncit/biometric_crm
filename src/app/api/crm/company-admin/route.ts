@@ -19,7 +19,7 @@ export async function GET() {
 
   const today = new Date().toISOString().slice(0, 10);
 
-  const [company, employees, departments, designations, permissions, todayAttendance, leaveSummary, latestPayroll] =
+  const [company, employees, departments, designations, permissions, todayAttendance, leaveSummary, latestPayroll, payrollPolicyRow] =
     await Promise.all([
       d1First(
         `SELECT id, tenant_code, name, industry, contact_email, contact_phone, status,
@@ -71,11 +71,44 @@ export async function GET() {
          FROM payroll_runs WHERE tenant_id = ? ORDER BY month_key DESC LIMIT 1`,
         [session.tenantId]
       ),
+      d1First(
+        `SELECT tenant_id, payroll_mode, paid_sundays_rule, default_shift_start, default_shift_end,
+                working_hours_per_day, monthly_permission_quota_mins, default_monthly_ctc,
+                default_intern_stipend, basic_pct, hra_pct, medical_travel, pf_pct,
+                enable_pf, enable_esi, esi_gross_ceiling, employee_lwf, employer_lwf,
+                professional_tax, default_ot_rate
+         FROM company_payroll_policies WHERE tenant_id = ?`,
+        [session.tenantId]
+      ),
     ]);
+
+  const payrollPolicy = payrollPolicyRow ?? {
+    tenant_id: session.tenantId,
+    payroll_mode: "standard",
+    paid_sundays_rule: "full_week",
+    default_shift_start: DEFAULT_SHIFT_START,
+    default_shift_end: DEFAULT_SHIFT_END,
+    working_hours_per_day: 8,
+    monthly_permission_quota_mins: 60,
+    default_monthly_ctc: 25000,
+    default_intern_stipend: 7000,
+    basic_pct: 50,
+    hra_pct: 50,
+    medical_travel: 1750,
+    pf_pct: 12,
+    enable_pf: 1,
+    enable_esi: 1,
+    esi_gross_ceiling: 21000,
+    employee_lwf: 20,
+    employer_lwf: 40,
+    professional_tax: 208,
+    default_ot_rate: 0,
+  };
 
   const activeCount = employees.filter((e) => e.is_active === 1).length;
   return NextResponse.json({
     company,
+    payrollPolicy,
     summary: {
       totalEmployees: employees.length,
       activeEmployees: activeCount,
@@ -348,6 +381,81 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  if (action === "update_payroll_policy") {
+    const payrollMode = body.payrollMode === "pro_rata" ? "pro_rata" : "standard";
+    const paidSundaysRule =
+      body.paidSundaysRule === "always" || body.paidSundaysRule === "disabled"
+        ? body.paidSundaysRule
+        : "full_week";
+
+    await d1Run(
+      `INSERT INTO company_payroll_policies (
+         tenant_id, payroll_mode, paid_sundays_rule, default_shift_start, default_shift_end,
+         working_hours_per_day, monthly_permission_quota_mins, default_monthly_ctc,
+         default_intern_stipend, basic_pct, hra_pct, medical_travel, pf_pct,
+         enable_pf, enable_esi, esi_gross_ceiling, employee_lwf, employer_lwf,
+         professional_tax, default_ot_rate, updated_by
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(tenant_id) DO UPDATE SET
+         payroll_mode = excluded.payroll_mode,
+         paid_sundays_rule = excluded.paid_sundays_rule,
+         default_shift_start = excluded.default_shift_start,
+         default_shift_end = excluded.default_shift_end,
+         working_hours_per_day = excluded.working_hours_per_day,
+         monthly_permission_quota_mins = excluded.monthly_permission_quota_mins,
+         default_monthly_ctc = excluded.default_monthly_ctc,
+         default_intern_stipend = excluded.default_intern_stipend,
+         basic_pct = excluded.basic_pct,
+         hra_pct = excluded.hra_pct,
+         medical_travel = excluded.medical_travel,
+         pf_pct = excluded.pf_pct,
+         enable_pf = excluded.enable_pf,
+         enable_esi = excluded.enable_esi,
+         esi_gross_ceiling = excluded.esi_gross_ceiling,
+         employee_lwf = excluded.employee_lwf,
+         employer_lwf = excluded.employer_lwf,
+         professional_tax = excluded.professional_tax,
+         default_ot_rate = excluded.default_ot_rate,
+         updated_by = excluded.updated_by,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+      [
+        session.tenantId,
+        payrollMode,
+        paidSundaysRule,
+        String(body.defaultShiftStart ?? DEFAULT_SHIFT_START),
+        String(body.defaultShiftEnd ?? DEFAULT_SHIFT_END),
+        Math.max(1, Number(body.workingHoursPerDay ?? 8)),
+        Math.max(0, Number(body.monthlyPermissionQuotaMins ?? 60)),
+        Math.max(0, Number(body.defaultMonthlyCtc ?? 25000)),
+        Math.max(0, Number(body.defaultInternStipend ?? 7000)),
+        Math.min(100, Math.max(0, Number(body.basicPct ?? 50))),
+        Math.min(100, Math.max(0, Number(body.hraPct ?? 50))),
+        Math.max(0, Number(body.medicalTravel ?? 1750)),
+        Math.min(100, Math.max(0, Number(body.pfPct ?? 12))),
+        body.enablePf ? 1 : 0,
+        body.enableEsi ? 1 : 0,
+        Math.max(0, Number(body.esiGrossCeiling ?? 21000)),
+        Math.max(0, Number(body.employeeLwf ?? 20)),
+        Math.max(0, Number(body.employerLwf ?? 40)),
+        Math.max(0, Number(body.professionalTax ?? 208)),
+        Math.max(0, Number(body.defaultOtRate ?? 0)),
+        session.id,
+      ]
+    );
+
+    await logAudit({
+      tenantId: session.tenantId,
+      actorScope: "customer",
+      actorId: session.id,
+      action: "UPDATE_COMPANY_PAYROLL_POLICY",
+      entityType: "company_payroll_policies",
+      entityId: session.tenantId,
+      newValues: { payrollMode, paidSundaysRule },
+    });
+
+    return NextResponse.json({ ok: true });
+  }
+
   if (action === "update_permissions") {
     const employeeId = String(body.employeeId ?? "");
     if (!employeeId) {
@@ -355,12 +463,16 @@ export async function PATCH(request: Request) {
     }
     await d1Run(
       `INSERT INTO company_role_permissions (
-         tenant_id, employee_id, can_approve_leave, can_forward_leave_to_hr, can_view_dept_reports, updated_by
-       ) VALUES (?, ?, ?, ?, ?, ?)
+         tenant_id, employee_id, can_approve_leave, can_forward_leave_to_hr, can_view_dept_reports,
+         can_manage_employees, can_manage_payroll, can_register_biometric, updated_by
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(tenant_id, employee_id) DO UPDATE SET
          can_approve_leave = excluded.can_approve_leave,
          can_forward_leave_to_hr = excluded.can_forward_leave_to_hr,
          can_view_dept_reports = excluded.can_view_dept_reports,
+         can_manage_employees = excluded.can_manage_employees,
+         can_manage_payroll = excluded.can_manage_payroll,
+         can_register_biometric = excluded.can_register_biometric,
          updated_by = excluded.updated_by,
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
       [
@@ -369,6 +481,9 @@ export async function PATCH(request: Request) {
         body.canApproveLeave ? 1 : 0,
         body.canForwardLeaveToHr ? 1 : 0,
         body.canViewDeptReports ? 1 : 0,
+        body.canManageEmployees ? 1 : 0,
+        body.canManagePayroll ? 1 : 0,
+        body.canRegisterBiometric ? 1 : 0,
         session.id,
       ]
     );

@@ -118,22 +118,6 @@ export async function POST(request: Request) {
     );
   }
 
-  if (row.company_status !== "active") {
-    return NextResponse.json(
-      {
-        error: `Company account (${row.company_name}) is currently ${row.company_status}. Please contact your administrator.`,
-      },
-      { status: 403 }
-    );
-  }
-
-  if (row.subscription_status === "expired" || row.subscription_status === "cancelled") {
-    return NextResponse.json(
-      { error: "Company subscription has expired. Please contact the SaaS provider." },
-      { status: 403 }
-    );
-  }
-
   const valid = await verifyPassword(password, row.password_hash);
   if (!valid) {
     await logLoginActivity({
@@ -147,6 +131,22 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { error: "Invalid Employee ID / work email or password." },
       { status: 401 }
+    );
+  }
+
+  if (row.company_status !== "active") {
+    return NextResponse.json(
+      {
+        error: `Your company account is currently ${row.company_status}. Please contact your administrator.`,
+      },
+      { status: 403 }
+    );
+  }
+
+  if (row.subscription_status === "expired" || row.subscription_status === "cancelled") {
+    return NextResponse.json(
+      { error: "Company subscription has expired. Please contact the SaaS provider." },
+      { status: 403 }
     );
   }
 

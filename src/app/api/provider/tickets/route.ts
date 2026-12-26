@@ -14,11 +14,13 @@ export async function GET() {
     d1All(
       `SELECT st.id, st.ticket_number, st.tenant_id, c.tenant_code, c.name AS company_name,
               st.category, st.priority, st.subject, st.description, st.status,
+              st.escalation_stage, st.dept_head_note, st.company_admin_note,
               st.assigned_to_provider_id, pu.full_name AS assignee_name,
               st.resolution_note, st.created_at, st.updated_at, st.resolved_at
        FROM support_tickets st
        LEFT JOIN companies c ON c.id = st.tenant_id
        LEFT JOIN provider_users pu ON pu.id = st.assigned_to_provider_id
+       WHERE st.escalation_stage = 'provider' OR st.created_by_provider_id IS NOT NULL OR st.status IN ('resolved', 'closed')
        ORDER BY st.created_at DESC`
     ),
     d1All(
@@ -60,6 +62,7 @@ export async function PATCH(request: Request) {
   await d1Run(
     `UPDATE support_tickets
      SET status = COALESCE(?, status),
+         escalation_stage = CASE WHEN ? IN ('resolved', 'closed') THEN 'resolved' ELSE escalation_stage END,
          assigned_to_provider_id = COALESCE(?, assigned_to_provider_id),
          resolution_note = COALESCE(?, resolution_note),
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
@@ -67,6 +70,7 @@ export async function PATCH(request: Request) {
      WHERE id = ?`,
     [
       body.status ?? null,
+      body.status ?? "",
       body.assignedToProviderId ?? null,
       body.resolutionNote ?? null,
       body.status ?? "",

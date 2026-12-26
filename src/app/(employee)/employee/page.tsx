@@ -61,7 +61,7 @@ interface EmployeeOverview {
     forwarded_to_hr: number;
   }[];
   leaveTypes: { id: string; code: string; name: string }[];
-  tickets: { id: string; ticket_number: string; category: string; subject: string; status: string; resolution_note: string | null }[];
+  tickets: { id: string; ticket_number: string; category: string; subject: string; status: string; escalation_stage?: string; resolution_note: string | null }[];
   payslips: { id: string; month_key: string; gross_salary: number; lop_deduction: number; net_salary: number }[];
 }
 
@@ -339,12 +339,23 @@ export default function EmployeeWorkspacePage() {
             <h2 className="font-bold text-[15px]">My Support Tickets</h2>
             {data.tickets.length === 0 && <p className="text-[13px] text-[#64748B]">No support tickets raised yet.</p>}
             {data.tickets.map((t) => (
-              <div key={t.id} className="rounded-xl border border-[#E2E8F0] p-3.5 flex justify-between items-start">
+              <div key={t.id} className="rounded-xl border border-[#E2E8F0] p-3.5 flex justify-between items-start gap-3">
                 <div>
                   <p className="font-semibold text-[13.5px]"><span className="font-mono text-xs text-[#057B95] mr-2">{t.ticket_number}</span>{t.subject}</p>
                   {t.resolution_note && <p className="text-xs text-emerald-700 mt-1">Resolution: {t.resolution_note}</p>}
                 </div>
-                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold capitalize">{t.status}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="px-2.5 py-1 rounded-full bg-sky-50 text-[#057B95] text-xs font-semibold">
+                    {t.escalation_stage === "department_head"
+                      ? "With Dept Head"
+                      : t.escalation_stage === "company_admin"
+                        ? "With Company Admin"
+                        : t.escalation_stage === "provider"
+                          ? "With Provider"
+                          : "Resolved"}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold capitalize">{t.status}</span>
+                </div>
               </div>
             ))}
           </div>
