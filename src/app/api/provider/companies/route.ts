@@ -22,6 +22,7 @@ interface RawCompanyStatsRow {
   subscription_valid_until: string;
   max_employees: number;
   created_at: string;
+  updated_at?: string;
   db_mode: DbMode | null;
   provider_engine: string | null;
   host_label: string | null;
@@ -46,28 +47,51 @@ export async function GET() {
 
   const today = new Date().toISOString().slice(0, 10);
 
-  // Strictly aggregated platform usage stats from employee_usage_registry + company_db_configs (NO PII)
-  const rows = await d1All<RawCompanyStatsRow>(
-    `SELECT
-       c.id, c.tenant_code, c.name, c.industry, c.contact_email, c.contact_phone,
-       c.status, c.subscription_plan, c.subscription_status, c.subscription_valid_until,
-       c.max_employees, c.created_at,
-       db.db_mode, db.provider_engine, db.host_label, db.connection_status,
-       db.health_latency_ms, db.storage_used_mb, db.backup_status,
-       (SELECT SUM(CASE WHEN u.enrollment_status = 'active' THEN 1 ELSE 0 END) FROM employee_usage_registry u WHERE u.tenant_id = c.id) AS reg_active,
-       (SELECT SUM(CASE WHEN u.enrollment_status = 'inactive' THEN 1 ELSE 0 END) FROM employee_usage_registry u WHERE u.tenant_id = c.id) AS reg_inactive,
-       (SELECT SUM(CASE WHEN u.enrollment_status = 'archived' THEN 1 ELSE 0 END) FROM employee_usage_registry u WHERE u.tenant_id = c.id) AS reg_archived,
-       (SELECT SUM(CASE WHEN u.enrollment_status IN ('active','inactive') AND u.biometric_enrolled = 1 THEN 1 ELSE 0 END) FROM employee_usage_registry u WHERE u.tenant_id = c.id) AS reg_biometric,
-       (SELECT MAX(u.last_synced_at) FROM employee_usage_registry u WHERE u.tenant_id = c.id) AS last_synced_at,
-       (SELECT COUNT(*) FROM usage_sync_queue q WHERE q.tenant_id = c.id AND q.status = 'failed') AS failed_syncs,
-       (SELECT COUNT(*) FROM attendance_daily a WHERE a.tenant_id = c.id AND a.shift_date = ? AND a.check_in_at IS NOT NULL AND a.check_out_at IS NULL) AS checked_in_now,
-       (SELECT COUNT(*) FROM biometric_devices d WHERE d.tenant_id = c.id AND d.auth_status = 'authorized') AS authorized_devices,
-       (SELECT COUNT(*) FROM login_activity_logs l WHERE l.tenant_id = c.id AND l.event_type = 'login') AS total_logins
-     FROM companies c
-     LEFT JOIN company_db_configs db ON db.tenant_id = c.id
-     ORDER BY c.created_at DESC`,
-    [today]
-  );
+  const [rows, adminRows] = await Promise.all([
+    d1All<RawCompanyStatsRow>(
+      `SELECT
+         c.id, c.tenant_code, c.name, c.industry, c.contact_email, c.contact_phone,
+         c.status, c.subscription_plan, c.subscription_status, c.subscription_valid_until,
+         c.max_employees, c.created_at, c.updated_at,
+         db.db_mode, db.provider_engine, db.host_label, db.connection_status,
+         db.health_latency_ms, db.storage_used_mb, db.backup_status,
+         (SELECT SUM(CASE WHEN u.enrollment_status = 'active' THEN 1 ELSE 0 END) FROM employee_usage_registry u WHERE u.tenant_id = c.id) AS reg_active,
+         (SELECT SUM(CASE WHEN u.enrollment_status = 'inactive' THEN 1 ELSE 0 END) FROM employee_usage_registry u WHERE u.tenant_id = c.id) AS reg_inactive,
+         (SELECT SUM(CASE WHEN u.enrollment_status = 'archived' THEN 1 ELSE 0 END) FROM employee_usage_registry u WHERE u.tenant_id = c.id) AS reg_archived,
+         (SELECT SUM(CASE WHEN u.enrollment_status IN ('active','inactive') AND u.biometric_enrolled = 1 THEN 1 ELSE 0 END) FROM employee_usage_registry u WHERE u.tenant_id = c.id) AS reg_biometric,
+         (SELECT MAX(u.last_synced_at) FROM employee_usage_registry u WHERE u.tenant_id = c.id) AS last_synced_at,
+         (SELECT COUNT(*) FROM usage_sync_queue q WHERE q.tenant_id = c.id AND q.status = 'failed') AS failed_syncs,
+         (SELECT COUNT(*) FROM attendance_daily a WHERE a.tenant_id = c.id AND a.shift_date = ? AND a.check_in_at IS NOT NULL AND a.check_out_at IS NULL) AS checked_in_now,
+         (SELECT COUNT(*) FROM biometric_devices d WHERE d.tenant_id = c.id AND d.auth_status = 'authorized') AS authorized_devices,
+         (SELECT COUNT(*) FROM login_activity_logs l WHERE l.tenant_id = c.id AND l.event_type = 'login') AS total_logins
+       FROM companies c
+       LEFT JOIN company_db_configs db ON db.tenant_id = c.id
+       ORDER BY c.created_at DESC`,
+      [today]
+    ),
+    d1All<{
+      tenant_id: string;
+      employee_code: string;
+      full_name: string;
+      email: string;
+      is_active: number;
+    }>(
+      `SELECT tenant_id, employee_code, full_name, email, is_active
+       FROM employees
+       WHERE role = 'super_admin'
+       ORDER BY is_active DESC, created_at ASC`
+    ),
+  ]);
+
+  const adminByTenant = new Map<
+    string,
+    { employee_code: string; full_name: string; email: string; is_active: number }
+  >();
+  for (const adm of adminRows) {
+    if (!adminByTenant.has(adm.tenant_id)) {
+      adminByTenant.set(adm.tenant_id, adm);
+    }
+  }
 
   const companies = rows.map((r) => {
     const usage = computeCompanyUsageMetrics({
@@ -110,6 +134,12 @@ export async function GET() {
       checked_in_now: Number(r.checked_in_now ?? 0),
       authorized_devices: Number(r.authorized_devices ?? 0),
       total_logins: Number(r.total_logins ?? 0),
+      created_at: r.created_at,
+      updated_at: r.updated_at ?? r.created_at,
+      admin_code: adminByTenant.get(r.id)?.employee_code ?? null,
+      admin_name: adminByTenant.get(r.id)?.full_name ?? null,
+      admin_email: adminByTenant.get(r.id)?.email ?? null,
+      admin_active: adminByTenant.get(r.id) ? Boolean(adminByTenant.get(r.id)!.is_active) : null,
     };
   });
 

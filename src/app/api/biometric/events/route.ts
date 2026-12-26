@@ -271,11 +271,26 @@ export async function POST(request: Request) {
     [device.id]
   );
 
-  await d1Run(
-    `INSERT INTO device_sync_logs (device_id, tenant_id, event_type, status, records_processed)
-     VALUES (?, ?, 'event_ingest', 'ok', ?)`,
-    [device.id, device.tenant_id, processed]
+  const firstIngest = await d1First<{ id: string }>(
+    `SELECT id FROM device_sync_logs
+     WHERE device_id = ? AND event_type = 'event_ingest' AND status = 'ok'
+     LIMIT 1`,
+    [device.id]
   );
+
+  if (!firstIngest || invalid > 0) {
+    await d1Run(
+      `INSERT INTO device_sync_logs (device_id, tenant_id, event_type, status, records_processed, error_message)
+       VALUES (?, ?, 'event_ingest', ?, ?, ?)`,
+      [
+        device.id,
+        device.tenant_id,
+        invalid > 0 ? "partial" : "ok",
+        processed,
+        invalid > 0 ? `${invalid} invalid event(s)` : null,
+      ]
+    );
+  }
 
   return NextResponse.json({
     ok: true,

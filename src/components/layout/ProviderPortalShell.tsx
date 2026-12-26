@@ -9,11 +9,15 @@ import { PROVIDER_ROLE_LABELS, type ProviderRole, type ProviderSession } from "@
 const PROVIDER_NAV: Record<ProviderRole, { href: string; label: string }[]> = {
   platform_admin: [
     { href: "/provider/platform", label: "Platform & Companies" },
+    { href: "/provider/companies", label: "Company Details" },
+    { href: "/provider/company-exits", label: "Company Exit Details" },
     { href: "/provider/operations", label: "Onboarding & Ops" },
     { href: "/provider/support", label: "Support & Health" },
     { href: "/provider/devices", label: "Biometric Devices" },
   ],
   project_manager: [
+    { href: "/provider/companies", label: "Company Details" },
+    { href: "/provider/company-exits", label: "Company Exit Details" },
     { href: "/provider/operations", label: "Onboarding & Ops" },
     { href: "/provider/support", label: "Tickets & Escalations" },
   ],

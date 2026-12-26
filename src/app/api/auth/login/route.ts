@@ -82,10 +82,21 @@ export async function POST(request: Request) {
   let row: EmployeeLoginRow | null = null;
   for (const candidate of rows) {
     if (!candidate.is_active) continue;
+    if (candidate.company_status !== "active") continue;
     if (expectedRole && candidate.role !== expectedRole) continue;
     if (await verifyPassword(password, candidate.password_hash)) {
       row = candidate;
       break;
+    }
+  }
+  if (!row) {
+    for (const candidate of rows) {
+      if (!candidate.is_active) continue;
+      if (expectedRole && candidate.role !== expectedRole) continue;
+      if (await verifyPassword(password, candidate.password_hash)) {
+        row = candidate;
+        break;
+      }
     }
   }
   if (!row) {

@@ -34,11 +34,18 @@ const CUSTOMER_ROLE_ALLOWED: Record<CustomerRole, string[]> = {
 const PROVIDER_ROLE_ALLOWED: Record<ProviderRole, string[]> = {
   platform_admin: [
     "/provider/platform",
+    "/provider/companies",
+    "/provider/company-exits",
     "/provider/operations",
     "/provider/support",
     "/provider/devices",
   ],
-  project_manager: ["/provider/operations", "/provider/support"],
+  project_manager: [
+    "/provider/companies",
+    "/provider/company-exits",
+    "/provider/operations",
+    "/provider/support",
+  ],
   support_engineer: ["/provider/support"],
   device_manager: ["/provider/devices"],
 };

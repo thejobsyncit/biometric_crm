@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 interface DeviceRow {
@@ -21,6 +22,20 @@ interface CompanyOption {
   id: string;
   tenant_code: string;
   name: string;
+  industry?: string | null;
+  contact_email?: string;
+  contact_phone?: string | null;
+  status?: string;
+  subscription_plan?: string;
+  subscription_status?: string;
+  subscription_valid_until?: string;
+  total_employees?: number;
+  max_employees?: number;
+  biometric_enrolled?: number;
+  authorized_devices?: number;
+  admin_code?: string | null;
+  admin_name?: string | null;
+  admin_email?: string | null;
 }
 
 interface SyncLogRow {
@@ -37,6 +52,7 @@ export default function ProviderDeviceManagementPage() {
   const [devices, setDevices] = useState<DeviceRow[]>([]);
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [syncLogs, setSyncLogs] = useState<SyncLogRow[]>([]);
+  const [selectedTenantId, setSelectedTenantId] = useState<string>("");
   const [notice, setNotice] = useState<string | null>(null);
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
 
@@ -47,19 +63,36 @@ export default function ProviderDeviceManagementPage() {
   const [tenantId, setTenantId] = useState("");
 
   async function load() {
-    const res = await fetch("/api/provider/devices");
-    if (!res.ok) return;
-    const json = (await res.json()) as {
-      devices: DeviceRow[];
-      companies: CompanyOption[];
-      syncLogs: SyncLogRow[];
-    };
-    setDevices(json.devices);
-    setCompanies(json.companies);
-    setSyncLogs(json.syncLogs);
+    const [devRes, compRes] = await Promise.all([
+      fetch("/api/provider/devices", { cache: "no-store" }),
+      fetch("/api/provider/companies", { cache: "no-store" }),
+    ]);
+
+    if (devRes.ok) {
+      const json = (await devRes.json()) as {
+        devices: DeviceRow[];
+        companies: CompanyOption[];
+        syncLogs: SyncLogRow[];
+      };
+      setDevices(json.devices ?? []);
+      setSyncLogs(json.syncLogs ?? []);
+      if (!compRes.ok) {
+        setCompanies(json.companies ?? []);
+      }
+    }
+
+    if (compRes.ok) {
+      const compJson = (await compRes.json()) as { companies: CompanyOption[] };
+      setCompanies(compJson.companies ?? []);
+    }
   }
 
   useEffect(() => {
+    const paramTenantId = new URLSearchParams(window.location.search).get("tenantId") ?? "";
+    if (paramTenantId) {
+      setSelectedTenantId(paramTenantId);
+      setTenantId(paramTenantId);
+    }
     load();
   }, []);
 
@@ -111,14 +144,128 @@ export default function ProviderDeviceManagementPage() {
     load();
   }
 
+  const selectedCompany = companies.find((c) => c.id === selectedTenantId) ?? null;
+
+  const visibleDevices = selectedTenantId
+    ? devices.filter((d) => d.tenant_id === selectedTenantId)
+    : devices;
+
+  const visibleSerials = new Set(visibleDevices.map((d) => d.serial_number));
+  const visibleLogs = selectedTenantId
+    ? syncLogs.filter((l) => visibleSerials.has(l.serial_number))
+    : syncLogs;
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Centralized Biometric Device Management</h1>
-        <p className="text-[13px] text-slate-500">
-          Register, authorize, revoke, and assign biometric hardware terminals across subscribed companies without accessing private employee biometric templates.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Centralized Biometric Device Management</h1>
+          <p className="text-[13px] text-slate-500">
+            Register, authorize, revoke, and assign biometric hardware terminals across subscribed companies without accessing private employee biometric templates.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            value={selectedTenantId}
+            onChange={(e) => {
+              const next = e.target.value;
+              setSelectedTenantId(next);
+              setTenantId(next);
+            }}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-[12px] font-medium text-[#071F45]"
+          >
+            <option value="">All Companies ({devices.length} devices)</option>
+            {companies.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.tenant_code} — {c.name}
+              </option>
+            ))}
+          </select>
+          {selectedTenantId && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedTenantId("");
+                setTenantId("");
+              }}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-semibold text-slate-700"
+            >
+              Show All
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Selected Company Full Details Card */}
+      {selectedCompany && (
+        <div className="rounded-2xl border border-[#057B95]/30 bg-[#057B95]/[0.04] p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#057B95]/15 pb-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-bold text-[#057B95]">
+                  {selectedCompany.tenant_code}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[11px] font-semibold capitalize text-[#071F45]">
+                  {selectedCompany.status ?? "active"}
+                </span>
+                {selectedCompany.subscription_plan && (
+                  <span className="px-2 py-0.5 rounded bg-[#071F45] text-white text-[10px] font-bold uppercase">
+                    {selectedCompany.subscription_plan}
+                  </span>
+                )}
+              </div>
+              <h2 className="text-[18px] font-bold text-[#071F45] mt-1">
+                {selectedCompany.name}
+              </h2>
+              <p className="text-[12px] text-slate-600">
+                {selectedCompany.industry || "General"} • {selectedCompany.contact_email ?? "—"}
+                {selectedCompany.contact_phone ? ` • ${selectedCompany.contact_phone}` : ""}
+              </p>
+              {selectedCompany.admin_code && (
+                <p className="text-[12px] text-[#071F45] mt-1">
+                  Super Admin: <span className="font-semibold">{selectedCompany.admin_name}</span>{" "}
+                  <span className="font-mono text-[#057B95] font-semibold">({selectedCompany.admin_code})</span>{" "}
+                  • {selectedCompany.admin_email}
+                </p>
+              )}
+            </div>
+            <Link
+              href="/provider/companies"
+              className="text-[12px] font-semibold text-[#057B95] hover:underline"
+            >
+              ← Back to Company Details
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
+            <div className="rounded-xl bg-white border border-slate-200 p-3">
+              <p className="text-[10px] font-semibold uppercase text-slate-400">Company Terminals</p>
+              <p className="text-[18px] font-bold text-[#071F45] mt-0.5 tabular-nums">
+                {visibleDevices.length}
+              </p>
+            </div>
+            <div className="rounded-xl bg-white border border-slate-200 p-3">
+              <p className="text-[10px] font-semibold uppercase text-slate-400">Employee Seats</p>
+              <p className="text-[18px] font-bold text-[#071F45] mt-0.5 tabular-nums">
+                {selectedCompany.total_employees ?? 0} / {selectedCompany.max_employees ?? 0}
+              </p>
+            </div>
+            <div className="rounded-xl bg-white border border-slate-200 p-3">
+              <p className="text-[10px] font-semibold uppercase text-slate-400">Biometric Enrolled</p>
+              <p className="text-[18px] font-bold text-[#057B95] mt-0.5 tabular-nums">
+                {selectedCompany.biometric_enrolled ?? 0}
+              </p>
+            </div>
+            <div className="rounded-xl bg-white border border-slate-200 p-3">
+              <p className="text-[10px] font-semibold uppercase text-slate-400">Plan Valid Until</p>
+              <p className="text-[14px] font-bold text-[#071F45] mt-1 tabular-nums">
+                {selectedCompany.subscription_valid_until ?? "—"}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-[13px] font-medium text-[#071F45] break-all flex flex-wrap items-center justify-between gap-2">
@@ -136,12 +283,15 @@ export default function ProviderDeviceManagementPage() {
       )}
 
       <form onSubmit={registerDevice} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-        <h2 className="font-bold text-[15px]">Register &amp; Authorize New Biometric Device</h2>
+        <h2 className="font-bold text-[15px]">
+          Register &amp; Authorize New Biometric Device
+          {selectedCompany ? ` for ${selectedCompany.tenant_code}` : ""}
+        </h2>
         <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
           <input required value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} placeholder="Serial (e.g. BIO-0042)" className="h-10 rounded-lg border border-slate-200 px-3 text-[13px] uppercase font-mono" />
           <input required value={deviceName} onChange={(e) => setDeviceName(e.target.value)} placeholder="Device Name" className="h-10 rounded-lg border border-slate-200 px-3 text-[13px]" />
           <input value={locationLabel} onChange={(e) => setLocationLabel(e.target.value)} placeholder="Location (Main Gate)" className="h-10 rounded-lg border border-slate-200 px-3 text-[13px]" />
-          <input value={manufacturer} onChange={(e) => setManufacturer(e.target.value)} placeholder="Vendor (generic)" className="h-10 rounded-lg border border-slate-200 px-3 text-[13px]" />
+          <input value={manufacturer} onChange={(e) => setManufacturer(e.target.value)} placeholder="Manufacturer (generic/zkteco)" className="h-10 rounded-lg border border-slate-200 px-3 text-[13px]" />
           <select value={tenantId} onChange={(e) => setTenantId(e.target.value)} className="h-10 rounded-lg border border-slate-200 px-3 text-[13px]">
             <option value="">Unassigned (Pool)</option>
             {companies.map((c) => (
@@ -149,27 +299,27 @@ export default function ProviderDeviceManagementPage() {
             ))}
           </select>
         </div>
-        <button type="submit" className="px-5 h-10 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold">
+        <button type="submit" className="h-10 px-4 rounded-lg bg-[#057B95] text-white text-[13px] font-semibold">
           Register &amp; Authorize Device
         </button>
       </form>
 
-      <div className="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
+      <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
         <table className="w-full text-[13px] text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-4 py-2.5">Serial / Device</th>
-              <th className="px-4 py-2.5">Assigned Company</th>
-              <th className="px-4 py-2.5">Auth Status</th>
-              <th className="px-4 py-2.5">Sync / Heartbeat</th>
-              <th className="px-4 py-2.5 text-right">Actions</th>
+              <th className="px-4 py-3">Serial / Device</th>
+              <th className="px-4 py-3">Assigned Company</th>
+              <th className="px-4 py-3">Auth Status</th>
+              <th className="px-4 py-3">Sync / Heartbeat</th>
+              <th className="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
-            {devices.map((d) => (
+            {visibleDevices.map((d) => (
               <tr key={d.id}>
                 <td className="px-4 py-3">
-                  <div className="font-mono font-bold text-slate-900">{d.serial_number}</div>
+                  <div className="font-mono font-bold text-[#071F45]">{d.serial_number}</div>
                   <div className="text-xs text-slate-500">{d.device_name} · {d.manufacturer}</div>
                 </td>
                 <td className="px-4 py-3">
@@ -212,14 +362,24 @@ export default function ProviderDeviceManagementPage() {
                 </td>
               </tr>
             ))}
+            {visibleDevices.length === 0 && (
+              <tr>
+                <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-500">
+                  No biometric devices assigned to this company yet. Use the form above to register one.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2.5">
-        <h2 className="font-bold text-[14px]">Device Sync &amp; Integration Logs</h2>
-        {syncLogs.length === 0 && <p className="text-xs text-slate-500">No device sync logs recorded yet.</p>}
-        {syncLogs.slice(0, 12).map((l) => (
+        <h2 className="font-bold text-[14px]">
+          Device Sync &amp; Integration Logs
+          {selectedCompany ? ` (${selectedCompany.tenant_code})` : ""}
+        </h2>
+        {visibleLogs.length === 0 && <p className="text-xs text-slate-500">No device sync logs recorded yet.</p>}
+        {visibleLogs.slice(0, 12).map((l) => (
           <div key={l.id} className="flex justify-between text-xs border-b border-slate-100 pb-1.5">
             <span><strong className="font-mono">{l.serial_number}</strong> · {l.event_type} ({l.records_processed} events)</span>
             <span className={l.status === "ok" ? "text-emerald-700 font-semibold" : "text-rose-700 font-semibold"}>

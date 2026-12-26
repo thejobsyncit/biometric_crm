@@ -138,11 +138,19 @@ export async function POST(request: Request) {
     `UPDATE biometric_devices SET last_heartbeat_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), sync_status = 'synced' WHERE id = ?`,
     [device.id]
   );
-  await d1Run(
-    `INSERT INTO device_sync_logs (device_id, tenant_id, event_type, status, records_processed)
-     VALUES (?, ?, 'zkteco_attlog', 'ok', ?)`,
-    [device.id, device.tenant_id, processed]
+  const firstIngest = await d1First<{ id: string }>(
+    `SELECT id FROM device_sync_logs
+     WHERE device_id = ? AND event_type = 'zkteco_attlog' AND status = 'ok'
+     LIMIT 1`,
+    [device.id]
   );
+  if (!firstIngest) {
+    await d1Run(
+      `INSERT INTO device_sync_logs (device_id, tenant_id, event_type, status, records_processed)
+       VALUES (?, ?, 'zkteco_attlog', 'ok', ?)`,
+      [device.id, device.tenant_id, processed]
+    );
+  }
 
   return new NextResponse(`OK: ${processed}`, {
     status: 200,

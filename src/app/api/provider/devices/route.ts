@@ -28,6 +28,16 @@ export async function GET() {
               l.records_processed, l.error_message, l.created_at
        FROM device_sync_logs l
        JOIN biometric_devices d ON d.id = l.device_id
+       WHERE l.status != 'ok'
+          OR l.event_type NOT IN ('event_ingest', 'zkteco_attlog')
+          OR l.id = (
+            SELECT l2.id FROM device_sync_logs l2
+            WHERE l2.device_id = l.device_id
+              AND l2.event_type = l.event_type
+              AND l2.status = 'ok'
+            ORDER BY l2.created_at ASC
+            LIMIT 1
+          )
        ORDER BY l.created_at DESC
        LIMIT 30`
     ),
