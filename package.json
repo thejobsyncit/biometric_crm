@@ -29,7 +29,7 @@
       "package.json"
     ],
     "win": {
-      "icon": "electron/icon.ico",
+      "icon": "public/gjs-icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -44,7 +44,10 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "GoJobSync Biometric CRM"
+      "shortcutName": "GoJobSync Biometric CRM",
+      "installerIcon": "public/gjs-icon.ico",
+      "uninstallerIcon": "public/gjs-icon.ico",
+      "installerHeaderIcon": "public/gjs-icon.ico"
     }
   },
   "dependencies": {

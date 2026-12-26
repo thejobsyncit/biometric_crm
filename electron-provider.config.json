@@ -10,11 +10,12 @@
   "files": [
     "electron/provider-main.cjs",
     "electron/preload.cjs",
+    "electron/icon.ico",
     "package.json",
     "!node_modules/**/*"
   ],
   "win": {
-    "icon": "electron/icon.ico",
+    "icon": "public/gjs-icon.ico",
     "target": [
       {
         "target": "nsis",
@@ -27,6 +28,9 @@
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "GoJobSync Provider Admin Portal"
+    "shortcutName": "GoJobSync Provider Admin Portal",
+    "installerIcon": "public/gjs-icon.ico",
+    "uninstallerIcon": "public/gjs-icon.ico",
+    "installerHeaderIcon": "public/gjs-icon.ico"
   }
 }
