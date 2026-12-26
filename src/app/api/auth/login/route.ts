@@ -7,7 +7,7 @@ import {
 } from "@/lib/auth/crypto-session";
 import { logLoginActivity } from "@/lib/auth/guards";
 import { verifyPassword } from "@/lib/auth/password";
-import { d1First } from "@/lib/db/d1";
+import { d1All } from "@/lib/db/d1";
 import {
   CUSTOMER_ROLE_HOME,
   type CustomerRole,
@@ -67,19 +67,30 @@ export async function POST(request: Request) {
        FROM employees e
        JOIN companies c ON c.id = e.tenant_id
        WHERE UPPER(c.tenant_code) = ?
-         AND (LOWER(e.employee_code) = ? OR LOWER(e.email) = ?)
-       LIMIT 1`
+         AND (LOWER(e.employee_code) = ? OR LOWER(e.email) = ?)`
     : `SELECT e.id, e.tenant_id, c.tenant_code, c.name AS company_name,
               c.status AS company_status, c.subscription_status,
               e.employee_code, e.full_name, e.email, e.department, e.department_id,
               e.role, e.password_hash, e.must_change_password, e.is_active
        FROM employees e
        JOIN companies c ON c.id = e.tenant_id
-       WHERE LOWER(e.employee_code) = ? OR LOWER(e.email) = ?
-       LIMIT 1`;
+       WHERE LOWER(e.employee_code) = ? OR LOWER(e.email) = ?`;
 
   const params = tenantCode ? [tenantCode, identifier, identifier] : [identifier, identifier];
-  const row = await d1First<EmployeeLoginRow>(sql, params);
+  const rows = await d1All<EmployeeLoginRow>(sql, params);
+
+  let row: EmployeeLoginRow | null = null;
+  for (const candidate of rows) {
+    if (!candidate.is_active) continue;
+    if (expectedRole && candidate.role !== expectedRole) continue;
+    if (await verifyPassword(password, candidate.password_hash)) {
+      row = candidate;
+      break;
+    }
+  }
+  if (!row) {
+    row = rows[0] ?? null;
+  }
 
   if (!row || !row.is_active) {
     await logLoginActivity({

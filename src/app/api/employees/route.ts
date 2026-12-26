@@ -151,13 +151,13 @@ export async function POST(request: Request) {
   const employeeCode = (body.employeeCode ?? "").trim().toUpperCase() || nextAutoCode;
 
   const dup = await d1First<{ employee_code: string; email: string }>(
-    `SELECT employee_code, email FROM employees WHERE LOWER(employee_code) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1`,
-    [employeeCode, email]
+    `SELECT employee_code, email FROM employees WHERE LOWER(employee_code) = LOWER(?) OR (tenant_id = ? AND LOWER(email) = LOWER(?)) LIMIT 1`,
+    [employeeCode, session.tenantId, email]
   );
   if (dup) {
     const reason =
       dup.email.toLowerCase() === email
-        ? `Work email ${email} already exists.`
+        ? `Work email ${email} already exists in this company.`
         : `Employee ID ${employeeCode} already exists.`;
     return NextResponse.json({ error: reason }, { status: 409 });
   }

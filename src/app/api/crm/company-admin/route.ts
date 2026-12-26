@@ -173,13 +173,35 @@ export async function POST(request: Request) {
         )
       : null;
 
-    const countRow = await d1First<{ cnt: number }>(
-      `SELECT COUNT(*) AS cnt FROM employees WHERE tenant_id = ?`,
+    const existingRows = await d1All<{ employee_code: string }>(
+      `SELECT employee_code FROM employees WHERE tenant_id = ?`,
       [session.tenantId]
     );
+    const tenantNum = session.tenantCode.replace(/\D/g, "").padStart(4, "0").slice(-4);
+    const tenantPrefix = `C${tenantNum}`;
+    let maxSeq = 1;
+    for (const r of existingRows) {
+      const m = new RegExp(`^${tenantPrefix}-(\\d+)$`, "i").exec(r.employee_code.trim());
+      if (m) {
+        const n = Number.parseInt(m[1], 10);
+        if (n > maxSeq) maxSeq = n;
+      }
+    }
     const employeeCode =
       String(body.employeeCode ?? "").trim().toUpperCase() ||
-      `${session.tenantCode.slice(0, 3)}-${String((countRow?.cnt ?? 0) + 101).padStart(4, "0")}`;
+      `${tenantPrefix}-${String(maxSeq + 1).padStart(4, "0")}`;
+
+    const dup = await d1First<{ employee_code: string; email: string }>(
+      `SELECT employee_code, email FROM employees WHERE LOWER(employee_code) = LOWER(?) OR (tenant_id = ? AND LOWER(email) = LOWER(?)) LIMIT 1`,
+      [employeeCode, session.tenantId, email]
+    );
+    if (dup) {
+      const reason =
+        dup.email.toLowerCase() === email
+          ? `Work email ${email} is already registered in this company.`
+          : `Employee ID ${employeeCode} already exists.`;
+      return NextResponse.json({ error: reason }, { status: 409 });
+    }
 
     const id = `emp-${crypto.randomUUID().slice(0, 8)}`;
     const hash = await hashPassword(password);
