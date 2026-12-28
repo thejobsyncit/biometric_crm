@@ -103,13 +103,15 @@ export default function EmployeeWorkspacePage() {
 
   async function load() {
     const [res, regRes] = await Promise.all([
-      fetch("/api/crm/employee/overview", { cache: "no-store" }),
-      fetch("/api/crm/regularizations", { cache: "no-store" }),
+      fetch("/api/crm/employee/overview", { cache: "no-store", credentials: "include" }),
+      fetch("/api/crm/regularizations", { cache: "no-store", credentials: "include" }),
     ]);
     if (res.ok) {
       const json = (await res.json()) as EmployeeOverview;
       setData(json);
-      if (json.leaveTypes[0]) setLeaveTypeId(json.leaveTypes[0].id);
+      if (json.leaveTypes.length > 0 && !json.leaveTypes.some((lt) => lt.id === leaveTypeId)) {
+        setLeaveTypeId(json.leaveTypes[0].id);
+      }
     }
     if (regRes.ok) {
       const regJson = (await regRes.json()) as { regularizations: EmployeeRegularization[] };

@@ -1,31 +1,68 @@
-// src/app/(manager)/team/live-board/page.tsx
+"use client";
+
+import { useEffect, useState } from "react";
 import { ATTENDANCE_STATUS_LABEL, ATTENDANCE_STATUS_STYLE } from "@/lib/db-types";
-import { MOCK_TEAM, MOCK_TEAM_ATTENDANCE } from "@/lib/mock-data";
 import { formatIstTime } from "@/lib/time/ist";
+
+interface LiveEmployee {
+  id: string;
+  employee_code: string;
+  full_name: string;
+  designation: string | null;
+}
+
+interface LiveAttendance {
+  id: string;
+  employee_id: string;
+  check_in_at: string | null;
+  check_out_at: string | null;
+  check_in_verify_mode: string | null;
+  late_by_mins: number;
+  net_work_mins: number;
+  status: keyof typeof ATTENDANCE_STATUS_LABEL;
+}
+
+interface ManagerLiveData {
+  department: { id: string | null; name: string; code: string } | null;
+  employees: LiveEmployee[];
+  todayAttendance: LiveAttendance[];
+}
 
 function time(iso: string | null) {
   return formatIstTime(iso, "--:--");
 }
 
 export default function TeamLiveBoardPage() {
-  const team = MOCK_TEAM;
+  const [data, setData] = useState<ManagerLiveData | null>(null);
+
+  useEffect(() => {
+    fetch("/api/crm/manager", { cache: "no-store", credentials: "include" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: ManagerLiveData | null) => {
+        if (json) setData(json);
+      })
+      .catch(() => {});
+  }, []);
+
+  const team = data?.employees ?? [];
+  const attendance = data?.todayAttendance ?? [];
 
   const rows = team.map((emp) => {
-    const att = MOCK_TEAM_ATTENDANCE.find((a) => a.employeeId === emp.id);
+    const att = attendance.find((a) => a.employee_id === emp.id);
     return { emp, att };
   });
 
   const counts = {
-    active: rows.filter((r) => r.att?.checkInAt && !r.att.checkOutAt && !r.att.onBreak).length,
-    onBreak: rows.filter((r) => r.att?.onBreak).length,
-    late: rows.filter((r) => (r.att?.lateByMins ?? 0) > 0).length,
+    active: rows.filter((r) => r.att?.check_in_at && !r.att.check_out_at).length,
+    checkedOut: rows.filter((r) => r.att?.check_in_at && r.att.check_out_at).length,
+    late: rows.filter((r) => (r.att?.late_by_mins ?? 0) > 0).length,
     onLeave: rows.filter((r) => r.att?.status === "on_leave").length,
     absent: rows.filter((r) => !r.att || r.att.status === "absent").length,
   };
 
   const strip = [
-    { label: "Active", value: counts.active, color: "text-green-700" },
-    { label: "On Break", value: counts.onBreak, color: "text-yellow-700" },
+    { label: "Working Now", value: counts.active, color: "text-green-700" },
+    { label: "Checked Out", value: counts.checkedOut, color: "text-sky-700" },
     { label: "Late", value: counts.late, color: "text-orange-700" },
     { label: "On Leave", value: counts.onLeave, color: "text-blue-700" },
     { label: "Absent", value: counts.absent, color: "text-red-700" },
@@ -34,8 +71,10 @@ export default function TeamLiveBoardPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold">Floor Presence</h1>
-        <p className="text-sm text-zinc-500">Live status of your direct reports.</p>
+        <h1 className="text-2xl font-semibold">
+          {data?.department?.name ? `${data.department.name} — ` : ""}Floor Presence
+        </h1>
+        <p className="text-sm text-zinc-500">Live status of your department employees (IST).</p>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -53,6 +92,7 @@ export default function TeamLiveBoardPage() {
             <tr>
               <th className="px-3 py-2">Employee</th>
               <th className="px-3 py-2">Check-in</th>
+              <th className="px-3 py-2">Check-out</th>
               <th className="px-3 py-2">Verified via</th>
               <th className="px-3 py-2">Late (min)</th>
               <th className="px-3 py-2">Net work (min)</th>
@@ -61,30 +101,42 @@ export default function TeamLiveBoardPage() {
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 && (
+            {!data && (
               <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-zinc-500">
-                  No direct reports.
+                <td colSpan={8} className="px-3 py-8 text-center text-zinc-500">
+                  Loading live floor board...
+                </td>
+              </tr>
+            )}
+            {data && rows.length === 0 && (
+              <tr>
+                <td colSpan={8} className="px-3 py-8 text-center text-zinc-500">
+                  No direct reports in this department.
                 </td>
               </tr>
             )}
             {rows.map(({ emp, att }) => (
               <tr key={emp.id} className="border-t border-zinc-200">
                 <td className="px-3 py-2">
-                  <div className="font-medium">{emp.fullName}</div>
-                  <div className="text-xs text-zinc-500">{emp.employeeCode}</div>
+                  <div className="font-medium">{emp.full_name}</div>
+                  <div className="text-xs text-zinc-500">{emp.employee_code}</div>
                 </td>
-                <td className="px-3 py-2">{time(att?.checkInAt ?? null)}</td>
-                <td className="px-3 py-2 capitalize">{att?.checkInVerifyMode ?? "—"}</td>
-                <td className="px-3 py-2">{att?.lateByMins ?? 0}</td>
-                <td className="px-3 py-2">{att?.netMins ?? 0}</td>
+                <td className="px-3 py-2 font-mono">{time(att?.check_in_at ?? null)}</td>
+                <td className="px-3 py-2 font-mono">{time(att?.check_out_at ?? null)}</td>
+                <td className="px-3 py-2 capitalize">{att?.check_in_verify_mode ?? "—"}</td>
+                <td className="px-3 py-2">{att?.late_by_mins ?? 0}</td>
+                <td className="px-3 py-2">{att?.net_work_mins ?? 0}</td>
                 <td className="px-3 py-2">
-                  {att?.onBreak ? "On break" : att?.checkInAt && !att.checkOutAt ? "Working" : "—"}
+                  {att?.check_in_at && !att.check_out_at
+                    ? "Working"
+                    : att?.check_out_at
+                      ? "Checked out"
+                      : "—"}
                 </td>
                 <td className="px-3 py-2">
                   {att ? (
-                    <span className={`rounded-full px-2 py-0.5 text-xs ${ATTENDANCE_STATUS_STYLE[att.status]}`}>
-                      {ATTENDANCE_STATUS_LABEL[att.status]}
+                    <span className={`rounded-full px-2 py-0.5 text-xs ${ATTENDANCE_STATUS_STYLE[att.status] ?? "bg-zinc-100 text-zinc-700"}`}>
+                      {ATTENDANCE_STATUS_LABEL[att.status] ?? att.status}
                     </span>
                   ) : (
                     <span className={`rounded-full px-2 py-0.5 text-xs ${ATTENDANCE_STATUS_STYLE.absent}`}>

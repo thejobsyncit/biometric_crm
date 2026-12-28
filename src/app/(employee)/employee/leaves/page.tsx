@@ -3,19 +3,45 @@
 import React, { useEffect, useState } from 'react';
 import { INITIAL_LEAVES, LeaveItem } from '@/lib/crm-types';
 
+interface LeaveBalanceCard {
+  id: string;
+  code: string;
+  name: string;
+  allocated_days: number;
+  remaining_days: number;
+}
+
+interface CompanyLeaveType {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export default function EmployeeLeavesPage() {
   const [leaves, setLeaves] = useState<LeaveItem[]>(INITIAL_LEAVES);
-  const [leaveCode, setLeaveCode] = useState<'CL' | 'SL' | 'EL'>('CL');
+  const [balances, setBalances] = useState<LeaveBalanceCard[]>([]);
+  const [leaveTypes, setLeaveTypes] = useState<CompanyLeaveType[]>([]);
+  const [leaveCode, setLeaveCode] = useState<string>('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    fetch('/api/leaves')
+    fetch('/api/leaves', { cache: 'no-store', credentials: 'include' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (Array.isArray(data?.leaves)) setLeaves(data.leaves);
+      })
+      .catch(() => {});
+    fetch('/api/crm/employee/overview', { cache: 'no-store', credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.leaveBalances)) setBalances(data.leaveBalances);
+        if (Array.isArray(data?.leaveTypes)) {
+          setLeaveTypes(data.leaveTypes);
+          if (data.leaveTypes[0]?.code) setLeaveCode(data.leaveTypes[0].code);
+        }
       })
       .catch(() => {});
   }, []);
@@ -72,41 +98,25 @@ export default function EmployeeLeavesPage() {
 
       {/* Leave Balances */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-            Casual Leave (CL)
-          </p>
-          <p
-            className="text-[28px] font-bold text-[#071F45] mt-2 leading-none tabular-nums"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            8.0 Days
-          </p>
-        </div>
-
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-            Sick Leave (SL)
-          </p>
-          <p
-            className="text-[28px] font-bold text-[#071F45] mt-2 leading-none tabular-nums"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            6.0 Days
-          </p>
-        </div>
-
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-            Earned Leave (EL)
-          </p>
-          <p
-            className="text-[28px] font-bold text-[#057B95] mt-2 leading-none tabular-nums"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            12.5 Days
-          </p>
-        </div>
+        {balances.length === 0 ? (
+          <div className="sm:col-span-3 bg-white border border-[#E2E8F0] rounded-xl p-5 text-sm text-[#64748B]">
+            Loading live leave balances...
+          </div>
+        ) : (
+          balances.map((b) => (
+            <div key={b.id} className="bg-white border border-[#E2E8F0] rounded-xl p-5 shadow-xs">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                {b.name} ({b.code})
+              </p>
+              <p
+                className="text-[28px] font-bold text-[#071F45] mt-2 leading-none tabular-nums"
+                style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
+              >
+                {b.remaining_days} <span className="text-sm font-normal text-[#64748B]">/ {b.allocated_days} Days</span>
+              </p>
+            </div>
+          ))
+        )}
       </div>
 
       {/* Punch-on-Leave Conflict Banner */}
@@ -166,12 +176,19 @@ export default function EmployeeLeavesPage() {
             </label>
             <select
               value={leaveCode}
-              onChange={(e) => setLeaveCode(e.target.value as 'CL' | 'SL' | 'EL')}
+              onChange={(e) => setLeaveCode(e.target.value)}
               className={inputClass}
+              required
             >
-              <option value="CL">Casual Leave (CL)</option>
-              <option value="SL">Sick Leave (SL)</option>
-              <option value="EL">Earned Leave (EL)</option>
+              {leaveTypes.length === 0 ? (
+                <option value="">No leave types configured</option>
+              ) : (
+                leaveTypes.map((lt) => (
+                  <option key={lt.id} value={lt.code}>
+                    {lt.name} ({lt.code})
+                  </option>
+                ))
+              )}
             </select>
           </div>
           <div>

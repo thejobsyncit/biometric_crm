@@ -21,12 +21,14 @@ const ROLE_LINKS: Record<CustomerSession["role"], NavLink[]> = {
     { href: "/manager", label: "Department Dashboard" },
     { href: "/team/live-board", label: "Live Floor Board" },
     { href: "/team/approvals", label: "Leave & Approvals" },
+    { href: "/manager/my-attendance", label: "My Attendance & Leaves" },
   ],
   hr_admin: [
     { href: "/hr", label: "HR Command Center" },
     { href: "/hr/employees", label: "Employees & Devices" },
     { href: "/hr/policies", label: "Shifts & Policies" },
     { href: "/hr/payroll", label: "Payroll & Payslips" },
+    { href: "/hr/my-attendance", label: "My Attendance & Leaves" },
   ],
   super_admin: [
     { href: "/company-admin", label: "Company Super Admin" },

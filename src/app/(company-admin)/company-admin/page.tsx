@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { LeaveTypesManager } from "@/components/ui/LeaveTypesManager";
 
 interface CompanyAdminData {
   company: {
@@ -75,6 +76,9 @@ interface CompanyAdminData {
 
 export default function CompanySuperAdminPage() {
   const [data, setData] = useState<CompanyAdminData | null>(null);
+  const [companyLeaves, setCompanyLeaves] = useState<
+    { id: string; employee_code: string; full_name: string; applicant_role?: string; leave_code: string; start_date: string; end_date: string; total_days: number; reason: string; status: string }[]
+  >([]);
   const [tickets, setTickets] = useState<{
     id: string;
     ticket_number: string;
@@ -200,6 +204,15 @@ export default function CompanySuperAdminPage() {
           if (capRes.ok) {
             const capJson = (await capRes.json()) as { capacity: typeof capacityInfo };
             setCapacityInfo(capJson.capacity);
+          }
+        })
+        .catch(() => {});
+
+      fetch("/api/crm/leaves", { cache: "no-store", credentials: "include" })
+        .then(async (lvRes) => {
+          if (lvRes.ok) {
+            const lj = (await lvRes.json()) as { leaves?: typeof companyLeaves };
+            setCompanyLeaves(lj.leaves ?? []);
           }
         })
         .catch(() => undefined);
@@ -530,6 +543,63 @@ export default function CompanySuperAdminPage() {
               </div>
             ) : (
               <p className="text-[13px] text-[#64748B]">No payroll run generated yet. HR can generate payroll from HR Operations → Payroll.</p>
+            )}
+          </div>
+
+          <div className="md:col-span-2 rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+            <h2 className="font-bold text-[15px]">Leave Approvals (HR &amp; Staff Reporting to Admin)</h2>
+            {companyLeaves.filter((l) => l.status === "pending").length === 0 ? (
+              <p className="text-[13px] text-[#64748B]">No pending leave requests.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {companyLeaves
+                  .filter((l) => l.status === "pending")
+                  .map((lv) => (
+                    <div key={lv.id} className="rounded-xl border border-[#E2E8F0] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="font-semibold text-[13.5px]">
+                          {lv.full_name} ({lv.employee_code})
+                          {lv.applicant_role === "hr_admin" && (
+                            <span className="ml-2 px-2 py-0.5 rounded bg-sky-100 text-[#054F6B] text-[11px] font-semibold">HR Admin</span>
+                          )}
+                          {" · "}
+                          <span className="text-[#057B95]">{lv.leave_code}</span> ({lv.total_days}d)
+                        </p>
+                        <p className="text-xs text-[#64748B]">{lv.start_date} to {lv.end_date} — {lv.reason}</p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await fetch("/api/crm/leaves", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ id: lv.id, action: "approve" }),
+                            });
+                            if (res.ok) { setNotice("Leave approved."); load(); }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#057B95] text-white text-xs font-semibold"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await fetch("/api/crm/leaves", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ id: lv.id, action: "reject" }),
+                            });
+                            if (res.ok) { setNotice("Leave rejected."); load(); }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
             )}
           </div>
         </div>
@@ -980,32 +1050,36 @@ export default function CompanySuperAdminPage() {
       )}
 
       {tab === "settings" && (
-        <form onSubmit={saveSettings} className="max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4">
-          <h2 className="font-bold text-[15px]">Company Settings</h2>
-          <div>
-            <label className="block text-[12px] font-semibold mb-1">Company Name</label>
-            <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
-          </div>
-          <div>
-            <label className="block text-[12px] font-semibold mb-1">Working Days Schedule</label>
-            <select value={workingDays} onChange={(e) => setWorkingDays(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
-              <option value="Mon-Sat">Mon–Sat (6 Days)</option>
-              <option value="Mon-Fri">Mon–Fri (5 Days)</option>
-              <option value="All-Days">All 7 Days (Rotational)</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-[12px] font-semibold mb-1">Company Timezone</label>
-            <input value={timezone} onChange={(e) => setTimezone(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
-          </div>
-          <div>
-            <label className="block text-[12px] font-semibold mb-1">Default Grace Period (mins)</label>
-            <input type="number" value={graceMins} onChange={(e) => setGraceMins(Number(e.target.value))} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
-          </div>
-          <button type="submit" className="px-5 h-10 rounded-lg bg-[#057B95] text-white text-[13px] font-semibold">
-            Save Settings
-          </button>
-        </form>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <form onSubmit={saveSettings} className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4">
+            <h2 className="font-bold text-[15px]">Company Settings</h2>
+            <div>
+              <label className="block text-[12px] font-semibold mb-1">Company Name</label>
+              <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold mb-1">Working Days Schedule</label>
+              <select value={workingDays} onChange={(e) => setWorkingDays(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
+                <option value="Mon-Sat">Mon–Sat (6 Days)</option>
+                <option value="Mon-Fri">Mon–Fri (5 Days)</option>
+                <option value="All-Days">All 7 Days (Rotational)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold mb-1">Company Timezone</label>
+              <input value={timezone} onChange={(e) => setTimezone(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold mb-1">Default Grace Period (mins)</label>
+              <input type="number" value={graceMins} onChange={(e) => setGraceMins(Number(e.target.value))} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+            </div>
+            <button type="submit" className="px-5 h-10 rounded-lg bg-[#057B95] text-white text-[13px] font-semibold">
+              Save Settings
+            </button>
+          </form>
+
+          <LeaveTypesManager onSaved={(m) => setNotice(m)} />
+        </div>
       )}
     </div>
   );

@@ -23,9 +23,26 @@ export async function GET() {
   }
 
   if (session.role === "manager") {
-    if (!session.departmentId) {
+    const mgr = await d1First<{ department_id: string | null; department: string | null }>(
+      `SELECT department_id, department FROM employees WHERE id = ? AND tenant_id = ? LIMIT 1`,
+      [session.id, session.tenantId]
+    );
+    const deptId = mgr?.department_id ?? session.departmentId;
+    const deptName = mgr?.department?.trim() || null;
+    if (!deptId && !deptName) {
       return NextResponse.json({ leaves: [] });
     }
+    const whereClause =
+      deptId && deptName
+        ? `(e.department_id = ? OR LOWER(TRIM(e.department)) = LOWER(TRIM(?)))`
+        : deptId
+          ? `e.department_id = ?`
+          : `LOWER(TRIM(e.department)) = LOWER(TRIM(?))`;
+    const params =
+      deptId && deptName
+        ? [session.tenantId, deptId, deptName]
+        : [session.tenantId, (deptId ?? deptName)!];
+
     const leaves = await d1All(
       `SELECT lr.id, lr.employee_id, e.employee_code, e.full_name, e.department,
               lt.code AS leave_code, lt.name AS leave_name, lr.start_date, lr.end_date,
@@ -33,16 +50,16 @@ export async function GET() {
        FROM leave_requests lr
        JOIN employees e ON e.id = lr.employee_id
        JOIN leave_types lt ON lt.id = lr.leave_type_id
-       WHERE lr.tenant_id = ? AND e.department_id = ?
+       WHERE lr.tenant_id = ? AND ${whereClause}
        ORDER BY lr.created_at DESC`,
-      [session.tenantId, session.departmentId]
+      params
     );
     return NextResponse.json({ leaves });
   }
 
   // HR & Company Super Admin see all tenant leave requests
   const leaves = await d1All(
-    `SELECT lr.id, lr.employee_id, e.employee_code, e.full_name, e.department,
+    `SELECT lr.id, lr.employee_id, e.employee_code, e.full_name, e.department, e.role AS applicant_role,
             lt.code AS leave_code, lt.name AS leave_name, lr.start_date, lr.end_date,
             lr.total_days, lr.reason, lr.status, lr.forwarded_to_hr, lr.manager_note, lr.conflict_flagged, lr.created_at
      FROM leave_requests lr
@@ -134,9 +151,10 @@ export async function PATCH(request: Request) {
     leave_type_id: string;
     total_days: number;
     department_id: string | null;
+    applicant_role: string;
     status: string;
   }>(
-    `SELECT lr.id, lr.tenant_id, lr.employee_id, lr.leave_type_id, lr.total_days, lr.status, e.department_id
+    `SELECT lr.id, lr.tenant_id, lr.employee_id, lr.leave_type_id, lr.total_days, lr.status, e.department_id, e.role AS applicant_role
      FROM leave_requests lr
      JOIN employees e ON e.id = lr.employee_id
      WHERE lr.id = ? AND lr.tenant_id = ?`,
@@ -145,6 +163,13 @@ export async function PATCH(request: Request) {
 
   if (!reqRow) {
     return NextResponse.json({ error: "Leave request not found in your company." }, { status: 404 });
+  }
+
+  if (session.role !== "super_admin" && (reqRow.employee_id === session.id || reqRow.applicant_role === "hr_admin")) {
+    return NextResponse.json(
+      { error: "HR leave requests must be reviewed by your reporting head (Company Super Admin)." },
+      { status: 403 }
+    );
   }
 
   if (session.role === "manager") {
@@ -204,12 +229,37 @@ export async function PATCH(request: Request) {
   );
 
   if (nextStatus === "approved" && reqRow.status !== "approved") {
-    await d1Run(
-      `UPDATE leave_balances
-       SET used_days = used_days + ?
-       WHERE tenant_id = ? AND employee_id = ? AND leave_type_id = ?`,
-      [reqRow.total_days, session.tenantId, reqRow.employee_id, reqRow.leave_type_id]
+    const existingBal = await d1First<{ id: string }>(
+      `SELECT id FROM leave_balances
+       WHERE tenant_id = ? AND employee_id = ? AND leave_type_id = ? LIMIT 1`,
+      [session.tenantId, reqRow.employee_id, reqRow.leave_type_id]
     );
+    if (existingBal) {
+      await d1Run(
+        `UPDATE leave_balances
+         SET used_days = used_days + ?
+         WHERE id = ? AND tenant_id = ?`,
+        [reqRow.total_days, existingBal.id, session.tenantId]
+      );
+    } else {
+      const lt = await d1First<{ annual_quota: number }>(
+        `SELECT annual_quota FROM leave_types WHERE id = ? AND tenant_id = ? LIMIT 1`,
+        [reqRow.leave_type_id, session.tenantId]
+      );
+      await d1Run(
+        `INSERT OR IGNORE INTO leave_balances (id, tenant_id, employee_id, leave_type_id, year, allocated_days, used_days)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `lb-${reqRow.employee_id}-${reqRow.leave_type_id}`,
+          session.tenantId,
+          reqRow.employee_id,
+          reqRow.leave_type_id,
+          new Date().getUTCFullYear(),
+          lt?.annual_quota ?? 0,
+          reqRow.total_days,
+        ]
+      );
+    }
   }
 
   await logAudit({

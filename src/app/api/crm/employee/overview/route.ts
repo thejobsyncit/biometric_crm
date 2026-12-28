@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireCustomerAuth } from "@/lib/auth/guards";
-import { d1All, d1First } from "@/lib/db/d1";
+import { d1All, d1First, d1Run } from "@/lib/db/d1";
 import { getIstDateString } from "@/lib/time/ist";
 
 export async function GET() {
@@ -11,7 +11,44 @@ export async function GET() {
   const today = getIstDateString();
   const monthPrefix = `${today.slice(0, 7)}%`;
 
-  const [profile, todayAttendance, attendanceHistory, leaveBalances, leaveRequests, leaveTypes, tickets, payslips] =
+  let leaveTypes = await d1All<{
+    id: string;
+    code: string;
+    name: string;
+    annual_quota: number;
+    is_paid: number;
+  }>(
+    `SELECT id, code, name, annual_quota, is_paid
+     FROM leave_types
+     WHERE tenant_id = ?
+     ORDER BY code ASC`,
+    [session.tenantId]
+  );
+
+  if (leaveTypes.length === 0) {
+    const defaults = [
+      { suffix: "lt-cl", code: "CL", name: "Casual Leave", quota: 12, isPaid: 1 },
+      { suffix: "lt-sl", code: "SL", name: "Sick Leave", quota: 8, isPaid: 1 },
+      { suffix: "lt-el", code: "EL", name: "Earned Leave", quota: 15, isPaid: 1 },
+      { suffix: "lt-lop", code: "LOP", name: "Loss of Pay", quota: 0, isPaid: 0 },
+    ];
+    for (const d of defaults) {
+      await d1Run(
+        `INSERT OR IGNORE INTO leave_types (id, tenant_id, code, name, annual_quota, is_paid)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [`${session.tenantId}-${d.suffix}`, session.tenantId, d.code, d.name, d.quota, d.isPaid]
+      );
+    }
+    leaveTypes = await d1All(
+      `SELECT id, code, name, annual_quota, is_paid
+       FROM leave_types
+       WHERE tenant_id = ?
+       ORDER BY code ASC`,
+      [session.tenantId]
+    );
+  }
+
+  const [profile, todayAttendance, attendanceHistory, initialLeaveBalances, leaveRequests, tickets, payslips] =
     await Promise.all([
       d1First(
         `SELECT e.id, e.employee_code, e.full_name, e.email, e.phone, e.department, e.designation,
@@ -68,13 +105,6 @@ export async function GET() {
         [session.id, session.tenantId]
       ),
       d1All(
-        `SELECT id, code, name, annual_quota, is_paid
-         FROM leave_types
-         WHERE tenant_id = ?
-         ORDER BY code ASC`,
-        [session.tenantId]
-      ),
-      d1All(
         `SELECT id, ticket_number, category, priority, subject, status, escalation_stage, resolution_note, created_at
          FROM support_tickets
          WHERE tenant_id = ? AND created_by_employee_id = ?
@@ -100,6 +130,53 @@ export async function GET() {
         [session.tenantId, session.id]
       ),
     ]);
+
+  let leaveBalances = initialLeaveBalances as Array<{
+    id: string;
+    leave_type_id: string;
+    code: string;
+    name: string;
+    is_paid: number;
+    allocated_days: number;
+    used_days: number;
+    remaining_days: number;
+  }>;
+  const existingTypeIds = new Set(leaveBalances.map((b) => b.leave_type_id));
+  const missingTypes = leaveTypes.filter((t) => t.annual_quota > 0 && !existingTypeIds.has(t.id));
+  if (missingTypes.length > 0) {
+    const yearPrefix = `${today.slice(0, 4)}%`;
+    const yearNum = Number(today.slice(0, 4));
+    for (const lt of missingTypes) {
+      const usedRow = await d1First<{ used: number }>(
+        `SELECT COALESCE(SUM(total_days), 0) AS used
+         FROM leave_requests
+         WHERE tenant_id = ? AND employee_id = ? AND leave_type_id = ? AND status = 'approved' AND start_date LIKE ?`,
+        [session.tenantId, session.id, lt.id, yearPrefix]
+      );
+      await d1Run(
+        `INSERT OR IGNORE INTO leave_balances (id, tenant_id, employee_id, leave_type_id, year, allocated_days, used_days)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `lb-${session.id}-${lt.id}`,
+          session.tenantId,
+          session.id,
+          lt.id,
+          yearNum,
+          lt.annual_quota,
+          usedRow?.used ?? 0,
+        ]
+      );
+    }
+    leaveBalances = await d1All(
+      `SELECT lb.id, lt.id AS leave_type_id, lt.code, lt.name, lt.is_paid,
+              lb.allocated_days, lb.used_days, (lb.allocated_days - lb.used_days) AS remaining_days
+       FROM leave_balances lb
+       JOIN leave_types lt ON lt.id = lb.leave_type_id
+       WHERE lb.employee_id = ? AND lb.tenant_id = ?
+       ORDER BY lt.code ASC`,
+      [session.id, session.tenantId]
+    );
+  }
 
   const monthRecords = attendanceHistory.filter((r) =>
     r.shift_date.startsWith(monthPrefix.slice(0, 7))

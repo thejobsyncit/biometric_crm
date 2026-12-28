@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { PrintablePayslipModal, type PrintablePayslip } from "@/components/ui/PrintablePayslipModal";
+import { LeaveTypesManager } from "@/components/ui/LeaveTypesManager";
 import { formatIstDateTime, formatIstTime, getIstMonthKey } from "@/lib/time/ist";
 
 interface HrOverviewData {
@@ -24,6 +25,8 @@ interface HrOverviewData {
     designation: string | null;
     role: string;
     is_active: number;
+    shift_id: string | null;
+    shift_name: string | null;
     device_user_id: string | null;
   }[];
   todayAttendance: {
@@ -274,6 +277,22 @@ export default function HrCommandCenterPage() {
       load();
     } else {
       setNotice(json.error ?? "Unable to delete shift.");
+    }
+  }
+
+  async function assignShift(employeeId: string, shiftId: string) {
+    if (!shiftId) return;
+    const res = await fetch("/api/crm/shifts", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ employeeId, shiftId }),
+    });
+    const json = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setNotice("Employee shift updated.");
+      load();
+    } else {
+      setNotice(json.error ?? "Unable to assign shift.");
     }
   }
 
@@ -568,27 +587,30 @@ export default function HrCommandCenterPage() {
       )}
 
       {tab === "leaves" && (
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
-          <h2 className="font-bold text-[15px]">Company Leave Requests</h2>
-          {data.leaves.map((lv) => (
-            <div key={lv.id} className="rounded-xl border border-[#E2E8F0] p-4 flex flex-wrap justify-between items-center gap-3">
-              <div>
-                <p className="font-semibold text-[14px]">
-                  {lv.full_name} ({lv.employee_code}) · <span className="text-[#057B95]">{lv.leave_code}</span> ({lv.total_days}d)
-                  {lv.forwarded_to_hr === 1 && <span className="ml-2 px-2 py-0.5 rounded bg-purple-100 text-purple-800 text-[11px]">Forwarded by Manager</span>}
-                </p>
-                <p className="text-xs text-[#64748B]">{lv.start_date} to {lv.end_date} — {lv.reason}</p>
-              </div>
-              {lv.status === "pending" ? (
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => decideLeave(lv.id, "approve")} className="px-3 py-1.5 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Approve</button>
-                  <button type="button" onClick={() => decideLeave(lv.id, "reject")} className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold">Reject</button>
+        <div className="space-y-5">
+          <LeaveTypesManager onSaved={(m) => setNotice(m)} />
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+            <h2 className="font-bold text-[15px]">Company Leave Requests</h2>
+            {data.leaves.map((lv) => (
+              <div key={lv.id} className="rounded-xl border border-[#E2E8F0] p-4 flex flex-wrap justify-between items-center gap-3">
+                <div>
+                  <p className="font-semibold text-[14px]">
+                    {lv.full_name} ({lv.employee_code}) · <span className="text-[#057B95]">{lv.leave_code}</span> ({lv.total_days}d)
+                    {lv.forwarded_to_hr === 1 && <span className="ml-2 px-2 py-0.5 rounded bg-purple-100 text-purple-800 text-[11px]">Forwarded by Manager</span>}
+                  </p>
+                  <p className="text-xs text-[#64748B]">{lv.start_date} to {lv.end_date} — {lv.reason}</p>
                 </div>
-              ) : (
-                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold capitalize">{lv.status}</span>
-              )}
-            </div>
-          ))}
+                {lv.status === "pending" ? (
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => decideLeave(lv.id, "approve")} className="px-3 py-1.5 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Approve</button>
+                    <button type="button" onClick={() => decideLeave(lv.id, "reject")} className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold">Reject</button>
+                  </div>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold capitalize">{lv.status}</span>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -616,89 +638,118 @@ export default function HrCommandCenterPage() {
       )}
 
       {tab === "holidays" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
-            <h2 className="font-bold text-[15px]">Company Holiday Calendar</h2>
-            <form onSubmit={addHoliday} className="flex gap-2">
-              <input type="date" required value={holDate} onChange={(e) => setHolDate(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
-              <input required value={holName} onChange={(e) => setHolName(e.target.value)} placeholder="Holiday name (e.g. Republic Day)" className="flex-1 h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
-              <button type="submit" className="px-3 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Add</button>
-            </form>
-            <div className="divide-y divide-[#F1F5F9] text-xs">
-              {holidays.map((h) => (
-                <div key={h.id} className="py-2 flex justify-between">
-                  <span className="font-semibold text-[#071F45]">{h.name}</span>
-                  <span className="font-mono text-[#64748B]">{h.holiday_date}</span>
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+              <h2 className="font-bold text-[15px]">Company Holiday Calendar</h2>
+              <form onSubmit={addHoliday} className="flex gap-2">
+                <input type="date" required value={holDate} onChange={(e) => setHolDate(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
+                <input required value={holName} onChange={(e) => setHolName(e.target.value)} placeholder="Holiday name (e.g. Republic Day)" className="flex-1 h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
+                <button type="submit" className="px-3 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Add</button>
+              </form>
+              <div className="divide-y divide-[#F1F5F9] text-xs">
+                {holidays.map((h) => (
+                  <div key={h.id} className="py-2 flex justify-between">
+                    <span className="font-semibold text-[#071F45]">{h.name}</span>
+                    <span className="font-mono text-[#64748B]">{h.holiday_date}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-[15px]">Shift Policies &amp; Night Shifts</h2>
+                {editingShiftId && (
+                  <button
+                    type="button"
+                    onClick={cancelEditShift}
+                    className="text-xs font-semibold text-[#64748B] hover:text-[#071F45]"
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+              </div>
+              <form onSubmit={saveShift} className="grid grid-cols-2 gap-2">
+                <input required value={shiftName} onChange={(e) => setShiftName(e.target.value)} placeholder="Shift Name" className="col-span-2 h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
+                <input type="time" value={shiftStart} onChange={(e) => setShiftStart(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
+                <input type="time" value={shiftEnd} onChange={(e) => setShiftEnd(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-1.5 text-xs text-[#475569]">
+                    <input type="checkbox" checked={shiftNight} onChange={(e) => setShiftNight(e.target.checked)} />
+                    Overnight
+                  </label>
+                  <label className="flex items-center gap-1 text-xs text-[#475569]">
+                    Grace
+                    <input
+                      type="number"
+                      min={0}
+                      max={120}
+                      value={shiftGrace}
+                      onChange={(e) => setShiftGrace(Number(e.target.value))}
+                      className="w-14 h-8 rounded-lg border border-[#E2E8F0] px-2 text-xs"
+                    />
+                    m
+                  </label>
                 </div>
-              ))}
+                <button type="submit" className="h-9 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-xs font-semibold">
+                  {editingShiftId ? "Update Shift" : "Create Shift"}
+                </button>
+              </form>
+              <div className="divide-y divide-[#F1F5F9] text-xs">
+                {shifts.length === 0 && (
+                  <p className="py-3 text-[#64748B]">No shift policies created yet. Add your company shifts above.</p>
+                )}
+                {shifts.map((s) => (
+                  <div key={s.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-[#071F45]">{s.name} {s.is_overnight ? "(Night)" : ""}</span>
+                      <span className="ml-2 font-mono text-[#64748B]">{s.start_time} – {s.end_time} (Grace {s.grace_period_mins}m)</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => startEditShift(s)}
+                        className="px-2.5 py-1 rounded-md border border-[#E2E8F0] hover:bg-[#F8FAFC] text-[11px] font-semibold text-[#071F45]"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteShift(s)}
+                        className="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
           <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-bold text-[15px]">Shift Policies &amp; Night Shifts</h2>
-              {editingShiftId && (
-                <button
-                  type="button"
-                  onClick={cancelEditShift}
-                  className="text-xs font-semibold text-[#64748B] hover:text-[#071F45]"
-                >
-                  Cancel Edit
-                </button>
-              )}
-            </div>
-            <form onSubmit={saveShift} className="grid grid-cols-2 gap-2">
-              <input required value={shiftName} onChange={(e) => setShiftName(e.target.value)} placeholder="Shift Name" className="col-span-2 h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
-              <input type="time" value={shiftStart} onChange={(e) => setShiftStart(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
-              <input type="time" value={shiftEnd} onChange={(e) => setShiftEnd(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
-              <div className="flex items-center gap-3">
-                <label className="flex items-center gap-1.5 text-xs text-[#475569]">
-                  <input type="checkbox" checked={shiftNight} onChange={(e) => setShiftNight(e.target.checked)} />
-                  Overnight
-                </label>
-                <label className="flex items-center gap-1 text-xs text-[#475569]">
-                  Grace
-                  <input
-                    type="number"
-                    min={0}
-                    max={120}
-                    value={shiftGrace}
-                    onChange={(e) => setShiftGrace(Number(e.target.value))}
-                    className="w-14 h-8 rounded-lg border border-[#E2E8F0] px-2 text-xs"
-                  />
-                  m
-                </label>
-              </div>
-              <button type="submit" className="h-9 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-xs font-semibold">
-                {editingShiftId ? "Update Shift" : "Create Shift"}
-              </button>
-            </form>
+            <h2 className="font-bold text-[15px]">Assign Shift to Employees</h2>
             <div className="divide-y divide-[#F1F5F9] text-xs">
-              {shifts.length === 0 && (
-                <p className="py-3 text-[#64748B]">No shift policies created yet. Add your company shifts above.</p>
-              )}
-              {shifts.map((s) => (
-                <div key={s.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+              {data.employees.filter((e) => e.is_active === 1).map((emp) => (
+                <div key={emp.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <span className="font-semibold text-[#071F45]">{s.name} {s.is_overnight ? "(Night)" : ""}</span>
-                    <span className="ml-2 font-mono text-[#64748B]">{s.start_time} – {s.end_time} (Grace {s.grace_period_mins}m)</span>
+                    <span className="font-semibold text-[#071F45]">{emp.full_name}</span>{" "}
+                    <span className="font-mono text-[#64748B]">({emp.employee_code})</span>
+                    {emp.department && <span className="text-[#64748B]"> · {emp.department}</span>}
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => startEditShift(s)}
-                      className="px-2.5 py-1 rounded-md border border-[#E2E8F0] hover:bg-[#F8FAFC] text-[11px] font-semibold text-[#071F45]"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteShift(s)}
-                      className="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700"
-                    >
-                      Delete
-                    </button>
-                  </div>
+                  <select
+                    value={emp.shift_id ?? ""}
+                    onChange={(e) => assignShift(emp.id, e.target.value)}
+                    className="h-8 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-xs font-semibold text-[#071F45]"
+                  >
+                    <option value="" disabled>Select shift...</option>
+                    {shifts.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.start_time}–{s.end_time})
+                      </option>
+                    ))}
+                  </select>
                 </div>
               ))}
             </div>
