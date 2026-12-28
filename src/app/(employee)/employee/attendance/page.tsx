@@ -27,13 +27,12 @@ export default function EmployeeAttendancePage() {
   const handleRegularize = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDate || !reason.trim()) return;
-    const res = await fetch('/api/attendance', {
+    const res = await fetch('/api/crm/regularizations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        action: 'regularize',
         shiftDate: selectedDate,
-        requestedOut,
+        requestedCheckOut: requestedOut,
         reason,
       }),
     });

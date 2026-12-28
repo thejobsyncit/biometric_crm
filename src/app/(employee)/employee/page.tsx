@@ -78,6 +78,12 @@ export default function EmployeeWorkspacePage() {
   const [endDate, setEndDate] = useState(getIstDateString());
   const [leaveReason, setLeaveReason] = useState("");
 
+  // Regularization state
+  const [regDate, setRegDate] = useState(getIstDateString());
+  const [regIn, setRegIn] = useState("");
+  const [regOut, setRegOut] = useState("18:00");
+  const [regReason, setRegReason] = useState("");
+
   // Support ticket state
   const [ticketCategory, setTicketCategory] = useState("attendance");
   const [ticketSubject, setTicketSubject] = useState("");
@@ -179,8 +185,8 @@ export default function EmployeeWorkspacePage() {
       {tab === "dashboard" && (
         <div className="space-y-5">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <Card label="Today Check-In" value={data.todayAttendance?.check_in_at?.slice(11, 16) ?? "Not Punched"} />
-            <Card label="Today Check-Out" value={data.todayAttendance?.check_out_at?.slice(11, 16) ?? "Active"} />
+            <Card label="Today Check-In" value={formatIstTime(data.todayAttendance?.check_in_at, "Not Punched")} />
+            <Card label="Today Check-Out" value={formatIstTime(data.todayAttendance?.check_out_at, "Active")} />
             <Card label={`Present (${data.monthlySummary.month})`} value={`${data.monthlySummary.presentDays} days`} accent="text-emerald-700" />
             <Card label="Monthly Net Hours" value={`${data.monthlySummary.totalNetHours}h`} accent="text-[#057B95]" />
           </div>
@@ -200,35 +206,94 @@ export default function EmployeeWorkspacePage() {
       )}
 
       {tab === "attendance" && (
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden">
-          <div className="px-5 py-3 border-b border-[#E2E8F0] flex justify-between items-center">
-            <span className="font-bold text-[14px]">Biometric Attendance History (Read-Only)</span>
-            <span className="text-xs text-[#64748B]">Captured directly from authorized terminals</span>
-          </div>
-          <table className="w-full text-[13px] text-left">
-            <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
-              <tr>
-                <th className="px-4 py-2.5">Date</th>
-                <th className="px-4 py-2.5">Check-In</th>
-                <th className="px-4 py-2.5">Check-Out</th>
-                <th className="px-4 py-2.5">Mode</th>
-                <th className="px-4 py-2.5">Late (min)</th>
-                <th className="px-4 py-2.5">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2E8F0]">
-              {data.attendanceHistory.map((r) => (
-                <tr key={r.id}>
-                  <td className="px-4 py-2.5 font-mono font-semibold">{r.shift_date}</td>
-                  <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_in_at)}</td>
-                  <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_out_at)}</td>
-                  <td className="px-4 py-2.5 uppercase text-xs font-mono">{r.check_in_verify_mode ?? "—"}</td>
-                  <td className="px-4 py-2.5">{r.late_by_mins}</td>
-                  <td className="px-4 py-2.5 capitalize font-semibold">{r.status}</td>
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden">
+            <div className="px-5 py-3 border-b border-[#E2E8F0] flex justify-between items-center">
+              <span className="font-bold text-[14px]">Biometric Attendance History (Read-Only)</span>
+              <span className="text-xs text-[#64748B]">Captured directly from authorized terminals</span>
+            </div>
+            <table className="w-full text-[13px] text-left">
+              <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
+                <tr>
+                  <th className="px-4 py-2.5">Date</th>
+                  <th className="px-4 py-2.5">Check-In</th>
+                  <th className="px-4 py-2.5">Check-Out</th>
+                  <th className="px-4 py-2.5">Mode</th>
+                  <th className="px-4 py-2.5">Late (min)</th>
+                  <th className="px-4 py-2.5">Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {data.attendanceHistory.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-4 py-2.5 font-mono font-semibold">{r.shift_date}</td>
+                    <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_in_at)}</td>
+                    <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_out_at)}</td>
+                    <td className="px-4 py-2.5 uppercase text-xs font-mono">{r.check_in_verify_mode ?? "—"}</td>
+                    <td className="px-4 py-2.5">{r.late_by_mins}</td>
+                    <td className="px-4 py-2.5 capitalize font-semibold">{r.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!regDate || !regReason.trim()) return;
+              const res = await fetch("/api/crm/regularizations", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  shiftDate: regDate,
+                  requestedCheckIn: regIn || undefined,
+                  requestedCheckOut: regOut || undefined,
+                  reason: regReason,
+                }),
+              });
+              const json = (await res.json()) as { error?: string };
+              if (res.ok) {
+                setRegReason("");
+                setNotice("Missed-punch regularization request submitted to HR.");
+                load();
+              } else {
+                setNotice(json.error ?? "Unable to submit regularization request.");
+              }
+            }}
+            className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3"
+          >
+            <div>
+              <h3 className="font-bold text-[14px]">Request Missed-Punch Regularization</h3>
+              <p className="text-xs text-[#64748B]">Forgot to punch in/out? Submit your IST times for HR approval.</p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold uppercase text-[#64748B] mb-1">Shift Date</label>
+                <input type="date" value={regDate} onChange={(e) => setRegDate(e.target.value)} required className="w-full h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-sm" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold uppercase text-[#64748B] mb-1">Check-In (IST)</label>
+                <input type="time" value={regIn} onChange={(e) => setRegIn(e.target.value)} className="w-full h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-sm" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold uppercase text-[#64748B] mb-1">Check-Out (IST)</label>
+                <input type="time" value={regOut} onChange={(e) => setRegOut(e.target.value)} className="w-full h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-sm" />
+              </div>
+              <div className="flex items-end">
+                <button type="submit" className="w-full h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold">
+                  Submit Regularization
+                </button>
+              </div>
+            </div>
+            <input
+              value={regReason}
+              onChange={(e) => setRegReason(e.target.value)}
+              placeholder="Reason (e.g., Forgot evening biometric punch / terminal offline)"
+              required
+              className="w-full h-9 rounded-lg border border-[#E2E8F0] px-3 text-sm"
+            />
+          </form>
         </div>
       )}
 

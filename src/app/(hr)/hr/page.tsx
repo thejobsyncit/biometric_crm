@@ -106,6 +106,7 @@ interface PayrollData {
 interface HolidayItem { id: string; holiday_date: string; name: string; is_optional: number; }
 interface ShiftItem { id: string; name: string; start_time: string; end_time: string; is_overnight: number; grace_period_mins: number; }
 interface RegItem { id: string; employee_code: string; full_name: string; shift_date: string; requested_check_out: string | null; reason: string; status: string; }
+interface HrTicketItem { id: string; ticket_number: string; category: string; priority: string; subject: string; description: string; status: string; escalation_stage: string; reporter_name: string | null; employee_code: string | null; dept_head_note: string | null; resolution_note: string | null; }
 
 export default function HrCommandCenterPage() {
   const [data, setData] = useState<HrOverviewData | null>(null);
@@ -114,8 +115,10 @@ export default function HrCommandCenterPage() {
   const [holidays, setHolidays] = useState<HolidayItem[]>([]);
   const [shifts, setShifts] = useState<ShiftItem[]>([]);
   const [regularizations, setRegularizations] = useState<RegItem[]>([]);
+  const [tickets, setTickets] = useState<HrTicketItem[]>([]);
+  const [ticketNotes, setTicketNotes] = useState<Record<string, string>>({});
   const [selectedPayslip, setSelectedPayslip] = useState<PrintablePayslip | null>(null);
-  const [tab, setTab] = useState<"live" | "enrollment" | "leaves" | "regularizations" | "holidays" | "payroll">("live");
+  const [tab, setTab] = useState<"live" | "enrollment" | "leaves" | "regularizations" | "tickets" | "holidays" | "payroll">("live");
   const [notice, setNotice] = useState<string | null>(null);
 
   // Holiday & Shift forms
@@ -164,11 +167,12 @@ export default function HrCommandCenterPage() {
         setLoadError(`Unable to load HR Command Center (HTTP ${hrRes.status}).`);
       }
 
-      const [payRes, holRes, shRes, regRes] = await Promise.allSettled([
+      const [payRes, holRes, shRes, regRes, tktRes] = await Promise.allSettled([
         fetch("/api/crm/payroll", opts),
         fetch("/api/crm/holidays", opts),
         fetch("/api/crm/shifts", opts),
         fetch("/api/crm/regularizations", opts),
+        fetch("/api/crm/support", opts),
       ]);
       if (payRes.status === "fulfilled" && payRes.value.ok) {
         setPayroll((await payRes.value.json()) as PayrollData);
@@ -181,6 +185,9 @@ export default function HrCommandCenterPage() {
       }
       if (regRes.status === "fulfilled" && regRes.value.ok) {
         setRegularizations(((await regRes.value.json()) as { regularizations: RegItem[] }).regularizations);
+      }
+      if (tktRes.status === "fulfilled" && tktRes.value.ok) {
+        setTickets(((await tktRes.value.json()) as { tickets: HrTicketItem[] }).tickets ?? []);
       }
     } catch {
       if (retry) {
@@ -398,6 +405,7 @@ export default function HrCommandCenterPage() {
             ["enrollment", "Biometric Enrollment"],
             ["leaves", "Leaves"],
             ["regularizations", "Regularizations"],
+            ["tickets", "Support Tickets"],
             ["holidays", "Holidays & Shifts"],
             ["payroll", "Payroll & PDF Payslips"],
           ] as const
@@ -803,6 +811,81 @@ export default function HrCommandCenterPage() {
           payslip={selectedPayslip}
           onClose={() => setSelectedPayslip(null)}
         />
+      )}
+
+      {tab === "tickets" && (
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+          <h2 className="font-bold text-[15px]">HR Support Tickets (From Dept Managers &amp; Staff)</h2>
+          {tickets.length === 0 && <p className="text-xs text-[#64748B]">No support tickets in queue.</p>}
+          {tickets.map((t) => (
+            <div key={t.id} className="rounded-xl border border-[#E2E8F0] p-4 space-y-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-[13.5px]">
+                    <span className="font-mono text-xs text-[#057B95] mr-2">{t.ticket_number}</span>
+                    {t.subject}
+                  </p>
+                  <p className="text-xs text-[#64748B]">
+                    Raised by {t.reporter_name ?? "Staff"} ({t.employee_code ?? "—"}) • {t.category} • {t.priority}
+                  </p>
+                  <p className="text-xs text-[#1E293B] mt-1">{t.description}</p>
+                  {t.dept_head_note && (
+                    <p className="text-xs text-purple-700 mt-1">Dept Head note: {t.dept_head_note}</p>
+                  )}
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-sky-50 text-[#057B95] text-xs font-semibold">
+                  {t.escalation_stage === "hr_admin"
+                    ? "Action Needed (HR)"
+                    : t.escalation_stage === "department_head"
+                      ? "With Dept Head"
+                      : t.escalation_stage === "company_admin"
+                        ? "With Company Admin"
+                        : t.escalation_stage === "provider"
+                          ? "With Provider"
+                          : "Resolved"}
+                </span>
+              </div>
+              {t.escalation_stage === "hr_admin" && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <input
+                    value={ticketNotes[t.id] ?? ""}
+                    onChange={(e) => setTicketNotes((p) => ({ ...p, [t.id]: e.target.value }))}
+                    placeholder="HR note / resolution..."
+                    className="flex-1 min-w-[200px] h-9 rounded-lg border border-[#E2E8F0] px-3 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch("/api/crm/support", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ id: t.id, action: "resolve", note: ticketNotes[t.id] ?? "" }),
+                      });
+                      if (res.ok) { setNotice("Ticket resolved by HR."); load(); }
+                    }}
+                    className="px-3 h-9 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                  >
+                    Resolve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch("/api/crm/support", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ id: t.id, action: "forward_to_company_admin", note: ticketNotes[t.id] ?? "" }),
+                      });
+                      if (res.ok) { setNotice("Ticket forwarded to Company Admin."); load(); }
+                    }}
+                    className="px-3 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold"
+                  >
+                    Forward to Company Admin
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
