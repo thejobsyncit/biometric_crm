@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { logAudit, requireProviderAuth } from "@/lib/auth/guards";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
+import { getIstDateString } from "@/lib/time/ist";
 
 export async function GET() {
   const auth = await requireProviderAuth([
@@ -11,7 +12,7 @@ export async function GET() {
   if ("error" in auth) return auth.error;
   const { session } = auth;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getIstDateString();
 
   const [companyStats, empTotal, checkedInNow, deviceStats, recentLogins, incidents, settings, auditLogs, providerStaff] =
     await Promise.all([

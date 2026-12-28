@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { logAudit, requireCustomerAuth } from "@/lib/auth/guards";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
+import { istDateTimeToUtcIso } from "@/lib/time/ist";
 
 export async function GET() {
   const auth = await requireCustomerAuth();
@@ -79,8 +80,8 @@ export async function POST(request: Request) {
       session.tenantId,
       daily.id,
       session.id,
-      body.requestedCheckIn ? `${shiftDate}T${body.requestedCheckIn}:00Z` : null,
-      body.requestedCheckOut ? `${shiftDate}T${body.requestedCheckOut}:00Z` : null,
+      body.requestedCheckIn ? istDateTimeToUtcIso(shiftDate, body.requestedCheckIn) : null,
+      body.requestedCheckOut ? istDateTimeToUtcIso(shiftDate, body.requestedCheckOut) : null,
       reason,
     ]
   );

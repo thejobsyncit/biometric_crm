@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCustomerAuth } from "@/lib/auth/guards";
 import { d1All, d1Run } from "@/lib/db/d1";
+import { getIstDateString } from "@/lib/time/ist";
 
 export async function GET() {
   const auth = await requireCustomerAuth();
@@ -38,7 +39,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const shiftDate = body.shiftDate || new Date().toISOString().slice(0, 10);
+  const shiftDate = body.shiftDate || getIstDateString();
   const status = body.status === "submitted" ? "submitted" : "draft";
 
   await d1Run(

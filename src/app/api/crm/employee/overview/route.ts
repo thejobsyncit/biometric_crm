@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { requireCustomerAuth } from "@/lib/auth/guards";
 import { d1All, d1First } from "@/lib/db/d1";
+import { getIstDateString } from "@/lib/time/ist";
 
 export async function GET() {
   const auth = await requireCustomerAuth();
   if ("error" in auth) return auth.error;
   const { session } = auth;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getIstDateString();
   const monthPrefix = `${today.slice(0, 7)}%`;
 
   const [profile, todayAttendance, attendanceHistory, leaveBalances, leaveRequests, leaveTypes, tickets, payslips] =

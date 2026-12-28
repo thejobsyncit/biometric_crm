@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { PrintablePayslipModal, type PrintablePayslip } from "@/components/ui/PrintablePayslipModal";
+import { formatIstDateTime, formatIstTime, getIstMonthKey } from "@/lib/time/ist";
 
 interface HrOverviewData {
   date: string;
@@ -132,7 +133,7 @@ export default function HrCommandCenterPage() {
   const [enrollMode, setEnrollMode] = useState<"fingerprint" | "face" | "rfid">("fingerprint");
 
   // Payroll month, mode & editor state
-  const [monthKey, setMonthKey] = useState(new Date().toISOString().slice(0, 7));
+  const [monthKey, setMonthKey] = useState(getIstMonthKey());
   const [prorataEnabled, setProrataEnabled] = useState(false);
   const [editingProfile, setEditingProfile] = useState<PayrollProfileItem | null>(null);
   const [editPayType, setEditPayType] = useState<"full_time" | "intern">("full_time");
@@ -436,8 +437,8 @@ export default function HrCommandCenterPage() {
                   <tr key={a.id}>
                     <td className="px-4 py-2.5 font-semibold">{a.full_name} <span className="text-xs font-mono text-[#64748B]">({a.employee_code})</span></td>
                     <td className="px-4 py-2.5">{a.department ?? "—"}</td>
-                    <td className="px-4 py-2.5 font-mono">{a.check_in_at?.slice(11, 16) ?? "—"}</td>
-                    <td className="px-4 py-2.5 font-mono">{a.check_out_at?.slice(11, 16) ?? "In"}</td>
+                    <td className="px-4 py-2.5 font-mono">{formatIstTime(a.check_in_at)}</td>
+                    <td className="px-4 py-2.5 font-mono">{formatIstTime(a.check_out_at, "In")}</td>
                     <td className="px-4 py-2.5">{a.late_by_mins}m</td>
                     <td className="px-4 py-2.5 capitalize font-semibold">{a.status}</td>
                   </tr>
@@ -455,7 +456,7 @@ export default function HrCommandCenterPage() {
                   <span>{ev.full_name ?? `Unmapped #${ev.device_user_id}`}</span>
                   <span className="font-mono text-[#057B95] uppercase">{ev.verify_mode}</span>
                 </div>
-                <p className="text-[#64748B] mt-0.5">{ev.device_name} · {ev.captured_at.slice(0, 19).replace("T", " ")}</p>
+                <p className="text-[#64748B] mt-0.5">{ev.device_name} · {formatIstDateTime(ev.captured_at)}</p>
               </div>
             ))}
           </div>

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { logAudit, requireCustomerAuth } from "@/lib/auth/guards";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
+import { getIstDateString, getIstMonthKey } from "@/lib/time/ist";
 import {
   computeCtcBreakdown,
   computePayrollLine,
@@ -394,10 +395,10 @@ export async function POST(request: Request) {
   }
 
   // 3. Run Monthly GoJobSync Payroll for ALL Active Employees (auto-enrolled!)
-  const monthKey = (body.monthKey ?? new Date().toISOString().slice(0, 7)).trim();
+  const monthKey = (body.monthKey ?? getIstMonthKey()).trim();
   const prorataEnabled = Boolean(body.prorataEnabled);
   const calendarDays = getCalendarDaysInMonth(monthKey);
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getIstDateString();
 
   const [staffRows, holidayRows] = await Promise.all([
     d1All<ProfileRow>(

@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { getManagerPermissions, requireCustomerAuth } from "@/lib/auth/guards";
 import { d1All, d1First } from "@/lib/db/d1";
+import { getIstDateString } from "@/lib/time/ist";
 
 export async function GET() {
   const auth = await requireCustomerAuth(["manager", "super_admin"]);
   if ("error" in auth) return auth.error;
   const { session } = auth;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getIstDateString();
   const permissions = await getManagerPermissions(session.tenantId, session.id);
 
   // Department Manager is strictly bound to their assigned department_id
