@@ -276,9 +276,6 @@ export default function DepartmentManagerPage() {
       <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-bold text-[15px]">Department Support Tickets</h2>
-          <span className="text-xs text-[#64748B]">
-            Employee → Dept Head → Company Admin → Provider
-          </span>
         </div>
         {tickets.length === 0 && (
           <p className="text-[13px] text-[#64748B]">No support tickets in your department.</p>
