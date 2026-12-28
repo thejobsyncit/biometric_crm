@@ -228,8 +228,8 @@ export default function EmployeeWorkspacePage() {
       {tab === "dashboard" && (
         <div className="space-y-5">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <Card label="Today Check-In" value={data.todayAttendance?.check_in_at?.slice(11, 16) ?? "Not Punched"} />
-            <Card label="Today Check-Out" value={data.todayAttendance?.check_out_at?.slice(11, 16) ?? "Active"} />
+            <Card label="Today Check-In" value={formatIstTime(data.todayAttendance?.check_in_at, "Not Punched")} />
+            <Card label="Today Check-Out" value={formatIstTime(data.todayAttendance?.check_out_at, "Active")} />
             <Card label={`Present (${data.monthlySummary.month})`} value={`${data.monthlySummary.presentDays} days`} accent="text-emerald-700" />
             <Card label="Monthly Net Hours" value={`${data.monthlySummary.totalNetHours}h`} accent="text-[#057B95]" />
           </div>

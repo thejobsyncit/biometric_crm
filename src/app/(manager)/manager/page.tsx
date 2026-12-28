@@ -55,6 +55,9 @@ export default function DepartmentManagerPage() {
   const [tickets, setTickets] = useState<DeptTicket[]>([]);
   const [ticketNotes, setTicketNotes] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  const [newTktSubject, setNewTktSubject] = useState("");
+  const [newTktDesc, setNewTktDesc] = useState("");
+  const [newTktTarget, setNewTktTarget] = useState<"hr_admin" | "company_admin">("hr_admin");
 
   async function load() {
     const [mRes, tRes] = await Promise.all([
@@ -68,7 +71,10 @@ export default function DepartmentManagerPage() {
     }
   }
 
-  async function actOnTicket(id: string, action: "forward_to_company_admin" | "resolve") {
+  async function actOnTicket(
+    id: string,
+    action: "forward_to_hr" | "forward_to_company_admin" | "resolve"
+  ) {
     const res = await fetch("/api/crm/support", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -77,13 +83,44 @@ export default function DepartmentManagerPage() {
     const json = (await res.json()) as { error?: string };
     if (res.ok) {
       setNotice(
-        action === "forward_to_company_admin"
-          ? "Ticket forwarded to Company Admin."
-          : "Ticket resolved by Department Head."
+        action === "forward_to_hr"
+          ? "Ticket forwarded to HR Admin."
+          : action === "forward_to_company_admin"
+            ? "Ticket forwarded to Company Admin."
+            : "Ticket resolved by Department Head."
       );
       load();
     } else {
       setNotice(json.error ?? "Unable to update ticket.");
+    }
+  }
+
+  async function raiseManagerTicket(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newTktSubject.trim() || !newTktDesc.trim()) return;
+    const res = await fetch("/api/crm/support", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        category: "general",
+        priority: "medium",
+        subject: newTktSubject,
+        description: newTktDesc,
+        targetStage: newTktTarget,
+      }),
+    });
+    const json = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setNewTktSubject("");
+      setNewTktDesc("");
+      setNotice(
+        newTktTarget === "hr_admin"
+          ? "Support ticket raised to HR Admin."
+          : "Support ticket raised to Company Admin."
+      );
+      load();
+    } else {
+      setNotice(json.error ?? "Unable to raise ticket.");
     }
   }
 
@@ -274,10 +311,46 @@ export default function DepartmentManagerPage() {
       </div>
 
       {/* Department Support Tickets (Stage 1: Dept Head) */}
-      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="font-bold text-[15px]">Department Support Tickets</h2>
         </div>
+
+        <form onSubmit={raiseManagerTicket} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 space-y-2.5">
+          <p className="text-xs font-bold text-[#071F45]">Raise Ticket (Dept Head → HR / Company Admin)</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <input
+              value={newTktSubject}
+              onChange={(e) => setNewTktSubject(e.target.value)}
+              placeholder="Ticket subject..."
+              required
+              className="sm:col-span-2 h-9 rounded-lg border border-[#E2E8F0] bg-white px-3 text-xs"
+            />
+            <select
+              value={newTktTarget}
+              onChange={(e) => setNewTktTarget(e.target.value as "hr_admin" | "company_admin")}
+              className="h-9 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs font-semibold"
+            >
+              <option value="hr_admin">Send to HR Admin</option>
+              <option value="company_admin">Send to Company Admin</option>
+            </select>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <input
+              value={newTktDesc}
+              onChange={(e) => setNewTktDesc(e.target.value)}
+              placeholder="Describe the issue for HR or Company Admin..."
+              required
+              className="flex-1 min-w-[200px] h-9 rounded-lg border border-[#E2E8F0] bg-white px-3 text-xs"
+            />
+            <button
+              type="submit"
+              className="px-4 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold"
+            >
+              Raise Ticket
+            </button>
+          </div>
+        </form>
         {tickets.length === 0 && (
           <p className="text-[13px] text-[#64748B]">No support tickets in your department.</p>
         )}
@@ -297,11 +370,13 @@ export default function DepartmentManagerPage() {
               <span className="px-2.5 py-1 rounded-full bg-sky-50 text-[#057B95] text-xs font-semibold">
                 {t.escalation_stage === "department_head"
                   ? "Action Needed (Dept Head)"
-                  : t.escalation_stage === "company_admin"
-                    ? "Forwarded to Company Admin"
-                    : t.escalation_stage === "provider"
-                      ? "Escalated to Provider"
-                      : "Resolved"}
+                  : t.escalation_stage === "hr_admin"
+                    ? "Forwarded to HR"
+                    : t.escalation_stage === "company_admin"
+                      ? "Forwarded to Company Admin"
+                      : t.escalation_stage === "provider"
+                        ? "Escalated to Provider"
+                        : "Resolved"}
               </span>
             </div>
 
@@ -313,6 +388,13 @@ export default function DepartmentManagerPage() {
                   placeholder="Department Head note / resolution..."
                   className="flex-1 min-w-[200px] h-9 rounded-lg border border-[#E2E8F0] px-3 text-xs"
                 />
+                <button
+                  type="button"
+                  onClick={() => actOnTicket(t.id, "forward_to_hr")}
+                  className="px-3 h-9 rounded-lg bg-purple-50 text-purple-700 border border-purple-200 text-xs font-semibold"
+                >
+                  Forward to HR
+                </button>
                 <button
                   type="button"
                   onClick={() => actOnTicket(t.id, "forward_to_company_admin")}

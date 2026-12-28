@@ -36,6 +36,7 @@ export async function GET() {
     return NextResponse.json({ tickets });
   }
 
+  const priorityStage = session.role === "hr_admin" ? "hr_admin" : "company_admin";
   const tickets = await d1All(
     `SELECT st.id, st.ticket_number, st.category, st.priority, st.subject, st.description,
             st.status, st.escalation_stage, st.department_id, st.dept_head_note,
@@ -44,8 +45,8 @@ export async function GET() {
      FROM support_tickets st
      LEFT JOIN employees e ON e.id = st.created_by_employee_id
      WHERE st.tenant_id = ?
-     ORDER BY CASE WHEN st.escalation_stage = 'company_admin' THEN 0 ELSE 1 END, st.created_at DESC`,
-    [session.tenantId]
+     ORDER BY CASE WHEN st.escalation_stage = ? THEN 0 ELSE 1 END, st.created_at DESC`,
+    [session.tenantId, priorityStage]
   );
 
   return NextResponse.json({ tickets });
@@ -56,7 +57,13 @@ export async function POST(request: Request) {
   if ("error" in auth) return auth.error;
   const { session } = auth;
 
-  let body: { category?: string; priority?: string; subject?: string; description?: string };
+  let body: {
+    category?: string;
+    priority?: string;
+    subject?: string;
+    description?: string;
+    targetStage?: "hr_admin" | "company_admin";
+  };
   try {
     body = await request.json();
   } catch {
@@ -69,12 +76,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Subject and description are required." }, { status: 400 });
   }
 
-  // Escalation starts at Department Head for employees, Company Admin for managers, Provider for admins
+  // Escalation starts at Department Head for employees, HR/Company Admin for managers, Provider for admins
   const initialStage =
     session.role === "employee"
       ? "department_head"
       : session.role === "manager"
-        ? "company_admin"
+        ? body.targetStage === "hr_admin"
+          ? "hr_admin"
+          : "company_admin"
         : "provider";
 
   const id = `tkt-${crypto.randomUUID().slice(0, 8)}`;
@@ -119,7 +128,7 @@ export async function PATCH(request: Request) {
 
   let body: {
     id?: string;
-    action?: "forward_to_company_admin" | "forward_to_provider" | "resolve";
+    action?: "forward_to_hr" | "forward_to_company_admin" | "forward_to_provider" | "resolve";
     note?: string;
   };
   try {
@@ -142,9 +151,23 @@ export async function PATCH(request: Request) {
 
   const note = (body.note ?? "").trim() || null;
 
-  if (body.action === "forward_to_company_admin") {
+  if (body.action === "forward_to_hr") {
     if (session.role !== "manager" && session.role !== "super_admin") {
-      return NextResponse.json({ error: "Only Department Head can forward to Company Admin." }, { status: 403 });
+      return NextResponse.json({ error: "Only Department Head can forward tickets to HR." }, { status: 403 });
+    }
+    await d1Run(
+      `UPDATE support_tickets
+       SET escalation_stage = 'hr_admin',
+           status = 'in_progress',
+           dept_head_note = COALESCE(?, dept_head_note),
+           dept_head_action_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ? AND tenant_id = ?`,
+      [note, body.id, session.tenantId]
+    );
+  } else if (body.action === "forward_to_company_admin") {
+    if (session.role !== "manager" && session.role !== "hr_admin" && session.role !== "super_admin") {
+      return NextResponse.json({ error: "Only Department Head or HR Admin can forward to Company Admin." }, { status: 403 });
     }
     await d1Run(
       `UPDATE support_tickets
