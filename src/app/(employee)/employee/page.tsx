@@ -142,7 +142,28 @@ export default function EmployeeWorkspacePage() {
   }
 
   useEffect(() => {
-    load();
+    let active = true;
+    (async () => {
+      const [res, regRes] = await Promise.all([
+        fetch("/api/crm/employee/overview", { cache: "no-store" }),
+        fetch("/api/crm/regularizations", { cache: "no-store" }),
+      ]);
+      if (!active) return;
+      if (res.ok) {
+        const json = (await res.json()) as EmployeeOverview;
+        if (!active) return;
+        setData(json);
+        if (json.leaveTypes[0]) setLeaveTypeId(json.leaveTypes[0].id);
+      }
+      if (regRes.ok) {
+        const regJson = (await regRes.json()) as { regularizations: EmployeeRegularization[] };
+        if (!active) return;
+        setRegularizations(regJson.regularizations ?? []);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function submitLeave(e: React.FormEvent) {
