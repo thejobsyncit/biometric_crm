@@ -8,6 +8,7 @@ import {
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
 import { validateCompanyDbConnection, type DbMode } from "@/lib/db/tenant-router";
 import { computeCompanyUsageMetrics, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
+import { getIstDateString } from "@/lib/time/ist";
 
 interface RawCompanyStatsRow {
   id: string;
@@ -45,7 +46,7 @@ export async function GET() {
   const auth = await requireProviderAuth(["platform_admin", "project_manager"]);
   if ("error" in auth) return auth.error;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getIstDateString();
 
   const [rows, adminRows] = await Promise.all([
     d1All<RawCompanyStatsRow>(

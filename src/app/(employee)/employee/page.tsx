@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { PrintablePayslipModal, type PrintablePayslip } from "@/components/ui/PrintablePayslipModal";
+import { formatIstTime, getIstDateString } from "@/lib/time/ist";
 
 interface EmployeeOverview {
   profile: {
@@ -73,8 +74,8 @@ export default function EmployeeWorkspacePage() {
 
   // Leave apply state
   const [leaveTypeId, setLeaveTypeId] = useState("lt-cl");
-  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState(new Date().toISOString().slice(0, 10));
+  const [startDate, setStartDate] = useState(getIstDateString());
+  const [endDate, setEndDate] = useState(getIstDateString());
   const [leaveReason, setLeaveReason] = useState("");
 
   // Support ticket state
@@ -219,8 +220,8 @@ export default function EmployeeWorkspacePage() {
               {data.attendanceHistory.map((r) => (
                 <tr key={r.id}>
                   <td className="px-4 py-2.5 font-mono font-semibold">{r.shift_date}</td>
-                  <td className="px-4 py-2.5 font-mono">{r.check_in_at?.slice(11, 16) ?? "—"}</td>
-                  <td className="px-4 py-2.5 font-mono">{r.check_out_at?.slice(11, 16) ?? "—"}</td>
+                  <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_in_at)}</td>
+                  <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_out_at)}</td>
                   <td className="px-4 py-2.5 uppercase text-xs font-mono">{r.check_in_verify_mode ?? "—"}</td>
                   <td className="px-4 py-2.5">{r.late_by_mins}</td>
                   <td className="px-4 py-2.5 capitalize font-semibold">{r.status}</td>

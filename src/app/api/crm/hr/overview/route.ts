@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCustomerAuth } from "@/lib/auth/guards";
 import { d1All } from "@/lib/db/d1";
+import { getIstDateString } from "@/lib/time/ist";
 
 export async function GET(request: Request) {
   const auth = await requireCustomerAuth(["hr_admin", "super_admin"]);
@@ -8,7 +9,7 @@ export async function GET(request: Request) {
   const { session } = auth;
 
   const url = new URL(request.url);
-  const dateParam = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+  const dateParam = url.searchParams.get("date") || getIstDateString();
 
   const [employees, departments, designations, todayAttendance, liveEvents, leaves, devices] =
     await Promise.all([

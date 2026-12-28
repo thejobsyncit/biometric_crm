@@ -1,9 +1,10 @@
 // src/app/(manager)/team/live-board/page.tsx
 import { ATTENDANCE_STATUS_LABEL, ATTENDANCE_STATUS_STYLE } from "@/lib/db-types";
 import { MOCK_TEAM, MOCK_TEAM_ATTENDANCE } from "@/lib/mock-data";
+import { formatIstTime } from "@/lib/time/ist";
 
 function time(iso: string | null) {
-  return iso ? iso.slice(11, 16) : "--:--";
+  return formatIstTime(iso, "--:--");
 }
 
 export default function TeamLiveBoardPage() {

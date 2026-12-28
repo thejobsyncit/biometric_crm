@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCustomerAuth } from "@/lib/auth/guards";
 import { d1All } from "@/lib/db/d1";
+import { getIstMonthKey } from "@/lib/time/ist";
 
 // Generates a Monthly 1..31 Attendance Muster Roll (P / HD / L / H / WO / A) in CSV or JSON.
 export async function GET(request: Request) {
@@ -9,7 +10,7 @@ export async function GET(request: Request) {
   const { session } = auth;
 
   const url = new URL(request.url);
-  const monthKey = url.searchParams.get("month") || new Date().toISOString().slice(0, 7);
+  const monthKey = url.searchParams.get("month") || getIstMonthKey();
   const format = url.searchParams.get("format") || "csv";
 
   const [yearStr, monthStr] = monthKey.split("-");

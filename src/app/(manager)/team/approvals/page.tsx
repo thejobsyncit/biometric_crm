@@ -8,6 +8,7 @@ import {
   MOCK_REGULARIZATIONS,
   MOCK_TEAM,
 } from "@/lib/mock-data";
+import { formatIstTime } from "@/lib/time/ist";
 
 type Tab = "regularizations" | "leaves";
 
@@ -26,7 +27,7 @@ const STATUS_LABEL: Record<ApprovalStatus, string> = {
 };
 
 function formatTime(iso: string | null) {
-  return iso ? iso.slice(11, 16) : "—";
+  return formatIstTime(iso);
 }
 
 function getEmployee(employeeId: string) {

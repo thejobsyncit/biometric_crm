@@ -9,6 +9,7 @@ export default function EmployeeLeavesPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     fetch('/api/leaves')
@@ -34,6 +35,7 @@ export default function EmployeeLeavesPage() {
   const handleApplyLeave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!startDate || !endDate) return;
+    setNotice(null);
     const res = await fetch('/api/leaves', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -45,6 +47,9 @@ export default function EmployeeLeavesPage() {
       setStartDate('');
       setEndDate('');
       setReason('');
+      setNotice({ ok: true, text: 'Leave request submitted.' });
+    } else {
+      setNotice({ ok: false, text: data.error ?? 'Failed to apply for leave.' });
     }
   };
 
@@ -133,6 +138,17 @@ export default function EmployeeLeavesPage() {
         ))}
 
       {/* Apply Leave Form */}
+      {notice && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-[13px] font-medium ${
+            notice.ok
+              ? 'border-emerald-200 bg-emerald-50 text-[#047857]'
+              : 'border-rose-200 bg-rose-50 text-rose-700'
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
       <form
         onSubmit={handleApplyLeave}
         className="bg-white border border-[#E2E8F0] rounded-2xl p-6 space-y-4 shadow-xs"
@@ -143,7 +159,7 @@ export default function EmployeeLeavesPage() {
         >
           Apply for Leave
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
           <div>
             <label className="block text-[13px] font-semibold text-[#071F45] mb-1.5">
               Leave Type
@@ -182,6 +198,18 @@ export default function EmployeeLeavesPage() {
               required
             />
           </div>
+          <div>
+            <label className="block text-[13px] font-semibold text-[#071F45] mb-1.5">
+              Reason
+            </label>
+            <input
+              type="text"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Optional reason..."
+              className={inputClass}
+            />
+          </div>
           <button
             type="submit"
             className="h-11 px-5 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-[#057B95] focus-visible:ring-offset-2 transition-colors"
@@ -190,6 +218,57 @@ export default function EmployeeLeavesPage() {
           </button>
         </div>
       </form>
+
+      {/* Submitted Leave Requests */}
+      <div className="bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-xs">
+        <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+          <h3
+            className="text-[15px] font-bold text-[#071F45]"
+            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
+          >
+            My Leave Requests
+          </h3>
+          <span className="text-[12px] font-semibold text-[#64748B] tabular-nums">
+            {leaves.length} total
+          </span>
+        </div>
+        {leaves.length === 0 ? (
+          <div className="p-6 text-center text-[13px] text-[#64748B]">
+            No leave requests submitted yet.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px] text-left">
+              <thead className="bg-[#F8FAFC] text-[#475569] border-b border-[#E2E8F0]">
+                <tr>
+                  <th className="px-5 py-3 font-semibold">Type</th>
+                  <th className="px-5 py-3 font-semibold">Dates</th>
+                  <th className="px-5 py-3 font-semibold">Days</th>
+                  <th className="px-5 py-3 font-semibold">Reason</th>
+                  <th className="px-5 py-3 font-semibold">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {leaves.map((lv) => (
+                  <tr key={lv.id} className="hover:bg-[#F8FAFC]/60">
+                    <td className="px-5 py-3 font-mono font-bold text-[#057B95]">{lv.leaveCode}</td>
+                    <td className="px-5 py-3 tabular-nums text-[#1E293B]">
+                      {lv.startDate} → {lv.endDate}
+                    </td>
+                    <td className="px-5 py-3 tabular-nums">{lv.days}</td>
+                    <td className="px-5 py-3 text-[#475569]">{lv.reason}</td>
+                    <td className="px-5 py-3">
+                      <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-[#071F45] text-[11px] font-semibold capitalize">
+                        {lv.status.replace(/_/g, ' ')}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

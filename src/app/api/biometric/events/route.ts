@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { verifyPassword } from "@/lib/auth/password";
 import { normalizeBiometricEvent, parseZktecoAttlogBody } from "@/lib/biometric/adapter";
 import { d1First, d1Run } from "@/lib/db/d1";
+import { getIstDateString, istDateTimeToUtcIso } from "@/lib/time/ist";
 
 interface DeviceAuthRow {
   id: string;
@@ -161,7 +162,7 @@ export async function POST(request: Request) {
       continue;
     }
 
-    const shiftDate = event.capturedAt.slice(0, 10);
+    const shiftDate = getIstDateString(event.capturedAt);
 
     // Check if employee has an approved leave on this date (leave conflict flag)
     const approvedLeave = await d1First<{ id: string }>(
@@ -198,7 +199,12 @@ export async function POST(request: Request) {
       let lateByMins = 0;
       if (empShift?.start_time) {
         const [sh, sm] = empShift.start_time.split(":").map(Number);
-        const shiftStart = new Date(`${shiftDate}T${String(sh).padStart(2, "0")}:${String(sm).padStart(2, "0")}:00Z`);
+        const shiftStart = new Date(
+          istDateTimeToUtcIso(
+            shiftDate,
+            `${String(sh).padStart(2, "0")}:${String(sm).padStart(2, "0")}`
+          )
+        );
         const diffMins = Math.floor(
           (new Date(event.capturedAt).getTime() - shiftStart.getTime()) / 60000
         );

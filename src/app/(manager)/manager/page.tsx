@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { formatIstTime } from "@/lib/time/ist";
 
 interface ManagerData {
   department: { id: string | null; name: string; code: string } | null;
@@ -200,8 +201,8 @@ export default function DepartmentManagerPage() {
                 <td className="px-4 py-2.5 font-semibold">
                   {a.full_name} <span className="text-xs font-mono text-[#64748B]">({a.employee_code})</span>
                 </td>
-                <td className="px-4 py-2.5 font-mono">{a.check_in_at?.slice(11, 16) ?? "—"}</td>
-                <td className="px-4 py-2.5 font-mono">{a.check_out_at?.slice(11, 16) ?? "—"}</td>
+                <td className="px-4 py-2.5 font-mono">{formatIstTime(a.check_in_at)}</td>
+                <td className="px-4 py-2.5 font-mono">{formatIstTime(a.check_out_at)}</td>
                 <td className="px-4 py-2.5">{a.late_by_mins}</td>
                 <td className="px-4 py-2.5 capitalize font-semibold">{a.status}</td>
               </tr>

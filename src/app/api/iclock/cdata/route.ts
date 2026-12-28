@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseZktecoAttlogBody } from "@/lib/biometric/adapter";
+import { getIstDateString } from "@/lib/time/ist";
 import { d1First, d1Run } from "@/lib/db/d1";
 
 // ZKTeco / eSSL ADMS Push Protocol Endpoint (/api/iclock/cdata)
@@ -106,7 +107,7 @@ export async function POST(request: Request) {
     );
 
     if (employeeId) {
-      const shiftDate = event.capturedAt.slice(0, 10);
+      const shiftDate = getIstDateString(event.capturedAt);
       const existing = await d1First<{ id: string; check_in_at: string | null }>(
         `SELECT id, check_in_at FROM attendance_daily WHERE tenant_id = ? AND employee_id = ? AND shift_date = ? LIMIT 1`,
         [device.tenant_id, employeeId, shiftDate]

@@ -3,6 +3,7 @@ import { logAudit, requireCustomerAuth } from "@/lib/auth/guards";
 import { hashPassword } from "@/lib/auth/password";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
 import { checkEmployeeCapacity, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
+import { getIstDateString } from "@/lib/time/ist";
 import {
   computeCtcBreakdown,
   createDefaultStructure,
@@ -17,7 +18,7 @@ export async function GET() {
   if ("error" in auth) return auth.error;
   const { session } = auth;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getIstDateString();
 
   const [company, employees, departments, designations, permissions, todayAttendance, leaveSummary, latestPayroll, payrollPolicyRow] =
     await Promise.all([
