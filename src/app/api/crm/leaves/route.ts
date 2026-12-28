@@ -59,7 +59,7 @@ export async function GET() {
 
   // HR & Company Super Admin see all tenant leave requests
   const leaves = await d1All(
-    `SELECT lr.id, lr.employee_id, e.employee_code, e.full_name, e.department,
+    `SELECT lr.id, lr.employee_id, e.employee_code, e.full_name, e.department, e.role AS applicant_role,
             lt.code AS leave_code, lt.name AS leave_name, lr.start_date, lr.end_date,
             lr.total_days, lr.reason, lr.status, lr.forwarded_to_hr, lr.manager_note, lr.conflict_flagged, lr.created_at
      FROM leave_requests lr
@@ -151,9 +151,10 @@ export async function PATCH(request: Request) {
     leave_type_id: string;
     total_days: number;
     department_id: string | null;
+    applicant_role: string;
     status: string;
   }>(
-    `SELECT lr.id, lr.tenant_id, lr.employee_id, lr.leave_type_id, lr.total_days, lr.status, e.department_id
+    `SELECT lr.id, lr.tenant_id, lr.employee_id, lr.leave_type_id, lr.total_days, lr.status, e.department_id, e.role AS applicant_role
      FROM leave_requests lr
      JOIN employees e ON e.id = lr.employee_id
      WHERE lr.id = ? AND lr.tenant_id = ?`,
@@ -162,6 +163,13 @@ export async function PATCH(request: Request) {
 
   if (!reqRow) {
     return NextResponse.json({ error: "Leave request not found in your company." }, { status: 404 });
+  }
+
+  if (session.role !== "super_admin" && (reqRow.employee_id === session.id || reqRow.applicant_role === "hr_admin")) {
+    return NextResponse.json(
+      { error: "HR leave requests must be reviewed by your reporting head (Company Super Admin)." },
+      { status: 403 }
+    );
   }
 
   if (session.role === "manager") {
