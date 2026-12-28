@@ -10,7 +10,7 @@ interface ManagerData {
     canForwardLeaveToHr: boolean;
     canViewDeptReports: boolean;
   };
-  employees: { id: string; employee_code: string; full_name: string; designation: string | null }[];
+  employees: { id: string; employee_code: string; full_name: string; designation: string | null; shift_id: string | null; shift_name: string | null }[];
   todayAttendance: {
     id: string;
     employee_code: string;
@@ -52,6 +52,7 @@ interface DeptTicket {
 
 export default function DepartmentManagerPage() {
   const [data, setData] = useState<ManagerData | null>(null);
+  const [shifts, setShifts] = useState<{ id: string; name: string; start_time: string; end_time: string }[]>([]);
   const [tickets, setTickets] = useState<DeptTicket[]>([]);
   const [ticketNotes, setTicketNotes] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
@@ -60,14 +61,36 @@ export default function DepartmentManagerPage() {
   const [newTktTarget, setNewTktTarget] = useState<"hr_admin" | "company_admin">("hr_admin");
 
   async function load() {
-    const [mRes, tRes] = await Promise.all([
-      fetch("/api/crm/manager"),
-      fetch("/api/crm/support"),
+    const opts: RequestInit = { cache: "no-store", credentials: "include" };
+    const [mRes, tRes, sRes] = await Promise.all([
+      fetch("/api/crm/manager", opts),
+      fetch("/api/crm/support", opts),
+      fetch("/api/crm/shifts", opts),
     ]);
     if (mRes.ok) setData((await mRes.json()) as ManagerData);
     if (tRes.ok) {
       const tj = (await tRes.json()) as { tickets?: DeptTicket[] };
       setTickets(tj.tickets ?? []);
+    }
+    if (sRes.ok) {
+      const sj = (await sRes.json()) as { shifts?: { id: string; name: string; start_time: string; end_time: string }[] };
+      setShifts(sj.shifts ?? []);
+    }
+  }
+
+  async function assignShift(employeeId: string, shiftId: string) {
+    if (!shiftId) return;
+    const res = await fetch("/api/crm/shifts", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ employeeId, shiftId }),
+    });
+    const json = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setNotice("Department employee shift updated.");
+      load();
+    } else {
+      setNotice(json.error ?? "Unable to assign shift.");
     }
   }
 
@@ -246,6 +269,38 @@ export default function DepartmentManagerPage() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* Department Shift Assignment */}
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+        <h2 className="font-bold text-[15px]">Department Shift Assignment</h2>
+        {data.employees.length === 0 ? (
+          <p className="text-[13px] text-[#64748B]">No employees in your department.</p>
+        ) : (
+          <div className="divide-y divide-[#F1F5F9] text-xs">
+            {data.employees.map((emp) => (
+              <div key={emp.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="font-semibold text-[#071F45]">{emp.full_name}</span>{" "}
+                  <span className="font-mono text-[#64748B]">({emp.employee_code})</span>
+                  {emp.designation && <span className="text-[#64748B]"> · {emp.designation}</span>}
+                </div>
+                <select
+                  value={emp.shift_id ?? ""}
+                  onChange={(e) => assignShift(emp.id, e.target.value)}
+                  className="h-8 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-xs font-semibold text-[#071F45]"
+                >
+                  <option value="" disabled>Select shift...</option>
+                  {shifts.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.start_time}–{s.end_time})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Department Leave Requests */}

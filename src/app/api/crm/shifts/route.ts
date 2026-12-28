@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { logAudit, requireCustomerAuth } from "@/lib/auth/guards";
-import { d1All, d1Run } from "@/lib/db/d1";
+import { d1All, d1First, d1Run } from "@/lib/db/d1";
 
 export async function GET() {
   const auth = await requireCustomerAuth(["hr_admin", "super_admin", "manager"]);
@@ -79,8 +79,9 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireCustomerAuth(["hr_admin", "super_admin"]);
+  const auth = await requireCustomerAuth(["hr_admin", "super_admin", "manager"]);
   if ("error" in auth) return auth.error;
+  const { session } = auth;
 
   let body: { employeeId?: string; shiftId?: string };
   try {
@@ -93,10 +94,49 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "employeeId and shiftId are required." }, { status: 400 });
   }
 
+  if (session.role === "manager") {
+    const [mgr, emp] = await Promise.all([
+      d1First<{ department_id: string | null; department: string | null }>(
+        `SELECT department_id, department FROM employees WHERE id = ? AND tenant_id = ? LIMIT 1`,
+        [session.id, session.tenantId]
+      ),
+      d1First<{ department_id: string | null; department: string | null }>(
+        `SELECT department_id, department FROM employees WHERE id = ? AND tenant_id = ? LIMIT 1`,
+        [body.employeeId, session.tenantId]
+      ),
+    ]);
+    if (!emp) {
+      return NextResponse.json({ error: "Employee not found in your company." }, { status: 404 });
+    }
+    const sameId = Boolean(mgr?.department_id && emp.department_id && mgr.department_id === emp.department_id);
+    const sameName = Boolean(
+      mgr?.department &&
+        emp.department &&
+        mgr.department.trim().toLowerCase() === emp.department.trim().toLowerCase()
+    );
+    if (!sameId && !sameName) {
+      return NextResponse.json(
+        { error: "Forbidden: you can only assign shifts for employees in your department." },
+        { status: 403 }
+      );
+    }
+  }
+
   await d1Run(
     `UPDATE employees SET shift_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
      WHERE id = ? AND tenant_id = ?`,
-    [body.shiftId, body.employeeId, auth.session.tenantId]
+    [body.shiftId, body.employeeId, session.tenantId]
   );
+
+  await logAudit({
+    tenantId: session.tenantId,
+    actorScope: "customer",
+    actorId: session.id,
+    action: "ASSIGN_SHIFT",
+    entityType: "employee",
+    entityId: body.employeeId,
+    newValues: { shiftId: body.shiftId },
+  });
+
   return NextResponse.json({ ok: true });
 }

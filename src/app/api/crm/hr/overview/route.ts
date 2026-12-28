@@ -16,10 +16,12 @@ export async function GET(request: Request) {
       d1All<{ id: string; is_active: number }>(
         `SELECT e.id, e.employee_code, e.full_name, e.email, e.phone, e.department, e.department_id,
                 e.designation, e.role, e.is_active, e.must_change_password, e.joined_on,
+                e.shift_id, s.name AS shift_name,
                 (SELECT m.device_user_id FROM employee_device_mappings m
                  WHERE m.employee_id = e.id AND m.tenant_id = e.tenant_id AND m.effective_to IS NULL
                  ORDER BY m.created_at DESC LIMIT 1) AS device_user_id
          FROM employees e
+         LEFT JOIN shifts s ON s.id = e.shift_id
          WHERE e.tenant_id = ?
          ORDER BY e.created_at DESC`,
         [session.tenantId]

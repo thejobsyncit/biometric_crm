@@ -11,90 +11,89 @@ export async function GET() {
   const today = getIstDateString();
   const permissions = await getManagerPermissions(session.tenantId, session.id);
 
-  // Department Manager is strictly bound to their assigned department_id
-  if (session.role === "manager" && !session.departmentId) {
-    return NextResponse.json({
-      department: null,
-      permissions,
-      employees: [],
-      todayAttendance: [],
-      attendanceHistory: [],
-      leaveRequests: [],
-      summary: { total: 0, present: 0, late: 0, absent: 0, pendingLeaves: 0 },
-    });
+  let deptId = session.role === "manager" ? session.departmentId : null;
+  let deptName: string | null = null;
+  if (session.role === "manager") {
+    const mgr = await d1First<{ department_id: string | null; department: string | null }>(
+      `SELECT department_id, department FROM employees WHERE id = ? AND tenant_id = ? LIMIT 1`,
+      [session.id, session.tenantId]
+    );
+    deptId = mgr?.department_id ?? deptId;
+    deptName = mgr?.department?.trim() || null;
+
+    if (!deptId && !deptName) {
+      return NextResponse.json({
+        department: null,
+        permissions,
+        employees: [],
+        todayAttendance: [],
+        attendanceHistory: [],
+        leaveRequests: [],
+        summary: { total: 0, present: 0, late: 0, absent: 0, pendingLeaves: 0 },
+      });
+    }
   }
 
-  const deptFilter = session.role === "manager" ? session.departmentId : null;
+  const isManager = session.role === "manager";
+  const empWhere = isManager
+    ? deptId && deptName
+      ? `(e.department_id = ? OR LOWER(TRIM(e.department)) = LOWER(TRIM(?)))`
+      : deptId
+        ? `e.department_id = ?`
+        : `LOWER(TRIM(e.department)) = LOWER(TRIM(?))`
+    : `1=1`;
+  const empParams = isManager
+    ? deptId && deptName
+      ? [deptId, deptName]
+      : [deptId ?? deptName!]
+    : [];
 
   const [department, employees, todayAttendance, attendanceHistory, leaveRequests] =
     await Promise.all([
-      deptFilter
-        ? d1First(
-            `SELECT id, name, code FROM departments WHERE id = ? AND tenant_id = ?`,
-            [deptFilter, session.tenantId]
-          )
+      isManager
+        ? deptId
+          ? d1First(
+              `SELECT id, name, code FROM departments WHERE id = ? AND tenant_id = ?`,
+              [deptId, session.tenantId]
+            )
+          : Promise.resolve({ id: null, name: deptName!, code: deptName!.slice(0, 4).toUpperCase() })
         : Promise.resolve({ id: null, name: "All Departments", code: "ALL" }),
-      d1All<{ id: string; employee_code: string; full_name: string; designation: string | null; is_active: number }>(
-        deptFilter
-          ? `SELECT id, employee_code, full_name, email, designation, is_active
-             FROM employees
-             WHERE tenant_id = ? AND department_id = ? AND is_active = 1
-             ORDER BY employee_code ASC`
-          : `SELECT id, employee_code, full_name, email, designation, is_active
-             FROM employees
-             WHERE tenant_id = ? AND is_active = 1
-             ORDER BY employee_code ASC`,
-        deptFilter ? [session.tenantId, deptFilter] : [session.tenantId]
+      d1All<{ id: string; employee_code: string; full_name: string; designation: string | null; shift_id: string | null; shift_name: string | null; is_active: number }>(
+        `SELECT e.id, e.employee_code, e.full_name, e.email, e.designation, e.shift_id,
+                s.name AS shift_name, e.is_active
+         FROM employees e
+         LEFT JOIN shifts s ON s.id = e.shift_id
+         WHERE e.tenant_id = ? AND ${empWhere} AND e.is_active = 1
+         ORDER BY e.employee_code ASC`,
+        [session.tenantId, ...empParams]
       ),
       d1All<{ employee_id: string; check_in_at: string | null; check_out_at: string | null; late_by_mins: number; status: string }>(
-        deptFilter
-          ? `SELECT a.id, a.employee_id, e.employee_code, e.full_name, a.shift_date,
-                    a.check_in_at, a.check_out_at, a.check_in_verify_mode, a.late_by_mins, a.net_work_mins, a.status
-             FROM attendance_daily a
-             JOIN employees e ON e.id = a.employee_id
-             WHERE a.tenant_id = ? AND e.department_id = ? AND a.shift_date = ?`
-          : `SELECT a.id, a.employee_id, e.employee_code, e.full_name, a.shift_date,
-                    a.check_in_at, a.check_out_at, a.check_in_verify_mode, a.late_by_mins, a.net_work_mins, a.status
-             FROM attendance_daily a
-             JOIN employees e ON e.id = a.employee_id
-             WHERE a.tenant_id = ? AND a.shift_date = ?`,
-        deptFilter ? [session.tenantId, deptFilter, today] : [session.tenantId, today]
+        `SELECT a.id, a.employee_id, e.employee_code, e.full_name, a.shift_date,
+                a.check_in_at, a.check_out_at, a.check_in_verify_mode, a.late_by_mins, a.net_work_mins, a.status
+         FROM attendance_daily a
+         JOIN employees e ON e.id = a.employee_id
+         WHERE a.tenant_id = ? AND ${empWhere} AND a.shift_date = ?`,
+        [session.tenantId, ...empParams, today]
       ),
       d1All(
-        deptFilter
-          ? `SELECT a.id, a.shift_date, e.employee_code, e.full_name, a.check_in_at, a.check_out_at,
-                    a.late_by_mins, a.net_work_mins, a.status
-             FROM attendance_daily a
-             JOIN employees e ON e.id = a.employee_id
-             WHERE a.tenant_id = ? AND e.department_id = ?
-             ORDER BY a.shift_date DESC, e.employee_code ASC
-             LIMIT 100`
-          : `SELECT a.id, a.shift_date, e.employee_code, e.full_name, a.check_in_at, a.check_out_at,
-                    a.late_by_mins, a.net_work_mins, a.status
-             FROM attendance_daily a
-             JOIN employees e ON e.id = a.employee_id
-             WHERE a.tenant_id = ?
-             ORDER BY a.shift_date DESC, e.employee_code ASC
-             LIMIT 100`,
-        deptFilter ? [session.tenantId, deptFilter] : [session.tenantId]
+        `SELECT a.id, a.shift_date, e.employee_code, e.full_name, a.check_in_at, a.check_out_at,
+                a.late_by_mins, a.net_work_mins, a.status
+         FROM attendance_daily a
+         JOIN employees e ON e.id = a.employee_id
+         WHERE a.tenant_id = ? AND ${empWhere}
+         ORDER BY a.shift_date DESC, e.employee_code ASC
+         LIMIT 100`,
+        [session.tenantId, ...empParams]
       ),
       d1All<{ status: string }>(
-        deptFilter
-          ? `SELECT lr.id, lr.employee_id, e.employee_code, e.full_name, lt.code AS leave_code,
-                    lr.start_date, lr.end_date, lr.total_days, lr.reason, lr.status, lr.forwarded_to_hr, lr.manager_note
-             FROM leave_requests lr
-             JOIN employees e ON e.id = lr.employee_id
-             JOIN leave_types lt ON lt.id = lr.leave_type_id
-             WHERE lr.tenant_id = ? AND e.department_id = ?
-             ORDER BY lr.created_at DESC`
-          : `SELECT lr.id, lr.employee_id, e.employee_code, e.full_name, lt.code AS leave_code,
-                    lr.start_date, lr.end_date, lr.total_days, lr.reason, lr.status, lr.forwarded_to_hr, lr.manager_note
-             FROM leave_requests lr
-             JOIN employees e ON e.id = lr.employee_id
-             JOIN leave_types lt ON lt.id = lr.leave_type_id
-             WHERE lr.tenant_id = ?
-             ORDER BY lr.created_at DESC`,
-        deptFilter ? [session.tenantId, deptFilter] : [session.tenantId]
+        `SELECT lr.id, lr.employee_id, e.employee_code, e.full_name, lt.code AS leave_code,
+                lr.start_date, lr.end_date, lr.total_days, lr.reason, lr.status, lr.forwarded_to_hr, lr.manager_note
+         FROM leave_requests lr
+         JOIN employees e ON e.id = lr.employee_id
+         JOIN leave_types lt ON lt.id = lr.leave_type_id
+         WHERE lr.tenant_id = ? AND ${empWhere}
+         ORDER BY lr.created_at DESC`,
+        [session.tenantId, ...empParams]
       ),
     ]);
 

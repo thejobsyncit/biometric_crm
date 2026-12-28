@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { LeaveTypesManager } from "@/components/ui/LeaveTypesManager";
 
 interface CompanyAdminData {
   company: {
@@ -980,32 +981,36 @@ export default function CompanySuperAdminPage() {
       )}
 
       {tab === "settings" && (
-        <form onSubmit={saveSettings} className="max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4">
-          <h2 className="font-bold text-[15px]">Company Settings</h2>
-          <div>
-            <label className="block text-[12px] font-semibold mb-1">Company Name</label>
-            <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
-          </div>
-          <div>
-            <label className="block text-[12px] font-semibold mb-1">Working Days Schedule</label>
-            <select value={workingDays} onChange={(e) => setWorkingDays(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
-              <option value="Mon-Sat">Mon–Sat (6 Days)</option>
-              <option value="Mon-Fri">Mon–Fri (5 Days)</option>
-              <option value="All-Days">All 7 Days (Rotational)</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-[12px] font-semibold mb-1">Company Timezone</label>
-            <input value={timezone} onChange={(e) => setTimezone(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
-          </div>
-          <div>
-            <label className="block text-[12px] font-semibold mb-1">Default Grace Period (mins)</label>
-            <input type="number" value={graceMins} onChange={(e) => setGraceMins(Number(e.target.value))} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
-          </div>
-          <button type="submit" className="px-5 h-10 rounded-lg bg-[#057B95] text-white text-[13px] font-semibold">
-            Save Settings
-          </button>
-        </form>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <form onSubmit={saveSettings} className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4">
+            <h2 className="font-bold text-[15px]">Company Settings</h2>
+            <div>
+              <label className="block text-[12px] font-semibold mb-1">Company Name</label>
+              <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold mb-1">Working Days Schedule</label>
+              <select value={workingDays} onChange={(e) => setWorkingDays(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
+                <option value="Mon-Sat">Mon–Sat (6 Days)</option>
+                <option value="Mon-Fri">Mon–Fri (5 Days)</option>
+                <option value="All-Days">All 7 Days (Rotational)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold mb-1">Company Timezone</label>
+              <input value={timezone} onChange={(e) => setTimezone(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold mb-1">Default Grace Period (mins)</label>
+              <input type="number" value={graceMins} onChange={(e) => setGraceMins(Number(e.target.value))} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+            </div>
+            <button type="submit" className="px-5 h-10 rounded-lg bg-[#057B95] text-white text-[13px] font-semibold">
+              Save Settings
+            </button>
+          </form>
+
+          <LeaveTypesManager onSaved={(m) => setNotice(m)} />
+        </div>
       )}
     </div>
   );

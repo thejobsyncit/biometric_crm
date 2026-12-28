@@ -21,6 +21,7 @@ const ROLE_LINKS: Record<CustomerSession["role"], NavLink[]> = {
     { href: "/manager", label: "Department Dashboard" },
     { href: "/team/live-board", label: "Live Floor Board" },
     { href: "/team/approvals", label: "Leave & Approvals" },
+    { href: "/manager/my-attendance", label: "My Attendance & Leaves" },
   ],
   hr_admin: [
     { href: "/hr", label: "HR Command Center" },
