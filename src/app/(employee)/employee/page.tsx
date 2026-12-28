@@ -66,11 +66,29 @@ interface EmployeeOverview {
   payslips: { id: string; month_key: string; gross_salary: number; lop_deduction: number; net_salary: number }[];
 }
 
+interface EmployeeRegularization {
+  id: string;
+  shift_date: string;
+  requested_check_in: string | null;
+  requested_check_out: string | null;
+  reason: string;
+  status: string;
+  reviewer_note: string | null;
+  created_at: string;
+}
+
 export default function EmployeeWorkspacePage() {
   const [data, setData] = useState<EmployeeOverview | null>(null);
+  const [regularizations, setRegularizations] = useState<EmployeeRegularization[]>([]);
   const [selectedPayslip, setSelectedPayslip] = useState<PrintablePayslip | null>(null);
   const [tab, setTab] = useState<"dashboard" | "attendance" | "leaves" | "profile" | "support">("dashboard");
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Regularization form state
+  const [regDate, setRegDate] = useState(getIstDateString());
+  const [regCheckIn, setRegCheckIn] = useState("");
+  const [regCheckOut, setRegCheckOut] = useState("");
+  const [regReason, setRegReason] = useState("");
 
   // Leave apply state
   const [leaveTypeId, setLeaveTypeId] = useState("lt-cl");
@@ -84,11 +102,42 @@ export default function EmployeeWorkspacePage() {
   const [ticketDesc, setTicketDesc] = useState("");
 
   async function load() {
-    const res = await fetch("/api/crm/employee/overview");
+    const [res, regRes] = await Promise.all([
+      fetch("/api/crm/employee/overview", { cache: "no-store" }),
+      fetch("/api/crm/regularizations", { cache: "no-store" }),
+    ]);
     if (res.ok) {
       const json = (await res.json()) as EmployeeOverview;
       setData(json);
       if (json.leaveTypes[0]) setLeaveTypeId(json.leaveTypes[0].id);
+    }
+    if (regRes.ok) {
+      const regJson = (await regRes.json()) as { regularizations: EmployeeRegularization[] };
+      setRegularizations(regJson.regularizations ?? []);
+    }
+  }
+
+  async function submitRegularization(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/crm/regularizations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        shiftDate: regDate,
+        requestedCheckIn: regCheckIn || undefined,
+        requestedCheckOut: regCheckOut || undefined,
+        reason: regReason,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    if (res.ok) {
+      setRegCheckIn("");
+      setRegCheckOut("");
+      setRegReason("");
+      setNotice("Regularization request submitted to HR for approval.");
+      load();
+    } else {
+      setNotice(json.error ?? "Failed to submit regularization request.");
     }
   }
 
@@ -200,35 +249,115 @@ export default function EmployeeWorkspacePage() {
       )}
 
       {tab === "attendance" && (
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden">
-          <div className="px-5 py-3 border-b border-[#E2E8F0] flex justify-between items-center">
-            <span className="font-bold text-[14px]">Biometric Attendance History (Read-Only)</span>
-            <span className="text-xs text-[#64748B]">Captured directly from authorized terminals</span>
-          </div>
-          <table className="w-full text-[13px] text-left">
-            <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
-              <tr>
-                <th className="px-4 py-2.5">Date</th>
-                <th className="px-4 py-2.5">Check-In</th>
-                <th className="px-4 py-2.5">Check-Out</th>
-                <th className="px-4 py-2.5">Mode</th>
-                <th className="px-4 py-2.5">Late (min)</th>
-                <th className="px-4 py-2.5">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2E8F0]">
-              {data.attendanceHistory.map((r) => (
-                <tr key={r.id}>
-                  <td className="px-4 py-2.5 font-mono font-semibold">{r.shift_date}</td>
-                  <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_in_at)}</td>
-                  <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_out_at)}</td>
-                  <td className="px-4 py-2.5 uppercase text-xs font-mono">{r.check_in_verify_mode ?? "—"}</td>
-                  <td className="px-4 py-2.5">{r.late_by_mins}</td>
-                  <td className="px-4 py-2.5 capitalize font-semibold">{r.status}</td>
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-x-auto">
+            <div className="px-5 py-3 border-b border-[#E2E8F0] flex justify-between items-center">
+              <span className="font-bold text-[14px]">Biometric Attendance History (Read-Only)</span>
+              <span className="text-xs text-[#64748B]">Captured directly from authorized terminals</span>
+            </div>
+            <table className="w-full text-[13px] text-left">
+              <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
+                <tr>
+                  <th className="px-4 py-2.5">Date</th>
+                  <th className="px-4 py-2.5">Check-In</th>
+                  <th className="px-4 py-2.5">Check-Out</th>
+                  <th className="px-4 py-2.5">Mode</th>
+                  <th className="px-4 py-2.5">Late (min)</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5 text-right">Action</th>
                 </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {data.attendanceHistory.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-4 py-2.5 font-mono font-semibold">{r.shift_date}</td>
+                    <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_in_at)}</td>
+                    <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_out_at)}</td>
+                    <td className="px-4 py-2.5 uppercase text-xs font-mono">{r.check_in_verify_mode ?? "—"}</td>
+                    <td className="px-4 py-2.5">{r.late_by_mins}</td>
+                    <td className="px-4 py-2.5 capitalize font-semibold">{r.status}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setRegDate(r.shift_date)}
+                        className="px-2.5 py-1 rounded-md border border-[#E2E8F0] hover:bg-[#F8FAFC] text-xs font-semibold text-[#057B95]"
+                      >
+                        Regularize
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <form onSubmit={submitRegularization} className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+              <div>
+                <h2 className="font-bold text-[15px] text-[#071F45]">Request Missed-Punch Regularization</h2>
+                <p className="text-xs text-[#64748B]">Missed check-in or check-out? Submit a correction request to HR.</p>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#334155] mb-1">Attendance Date</label>
+                <input type="date" required value={regDate} onChange={(e) => setRegDate(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">Check-In (IST)</label>
+                  <input type="time" value={regCheckIn} onChange={(e) => setRegCheckIn(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">Check-Out (IST)</label>
+                  <input type="time" value={regCheckOut} onChange={(e) => setRegCheckOut(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+                </div>
+              </div>
+              <textarea
+                required
+                value={regReason}
+                onChange={(e) => setRegReason(e.target.value)}
+                placeholder="Reason (e.g., Forgot evening checkout punch / Client visit)"
+                rows={3}
+                className="w-full rounded-lg border border-[#E2E8F0] p-3 text-[13px]"
+              />
+              <button type="submit" className="w-full h-10 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold">
+                Submit Regularization Request
+              </button>
+            </form>
+
+            <div className="lg:col-span-2 rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+              <h2 className="font-bold text-[15px] text-[#071F45]">My Regularization Requests</h2>
+              {regularizations.length === 0 && (
+                <p className="text-[13px] text-[#64748B]">No regularization requests submitted yet.</p>
+              )}
+              {regularizations.map((r) => (
+                <div key={r.id} className="rounded-xl border border-[#E2E8F0] p-3.5 flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <p className="font-semibold text-[13.5px] text-[#071F45]">
+                      {r.shift_date}
+                      <span className="ml-2 text-xs font-mono text-[#64748B]">
+                        In: {formatIstTime(r.requested_check_in)} · Out: {formatIstTime(r.requested_check_out)}
+                      </span>
+                    </p>
+                    <p className="text-xs text-[#64748B] mt-0.5">{r.reason}</p>
+                    {r.reviewer_note && (
+                      <p className="text-xs text-[#057B95] mt-0.5">HR Note: {r.reviewer_note}</p>
+                    )}
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold capitalize ${
+                      r.status === "approved"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : r.status === "rejected"
+                          ? "bg-rose-50 text-rose-700"
+                          : "bg-amber-50 text-amber-700"
+                    }`}
+                  >
+                    {r.status}
+                  </span>
+                </div>
               ))}
-            </tbody>
-          </table>
+            </div>
+          </div>
         </div>
       )}
 

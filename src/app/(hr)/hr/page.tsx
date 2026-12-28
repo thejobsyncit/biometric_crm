@@ -125,6 +125,8 @@ export default function HrCommandCenterPage() {
   const [shiftStart, setShiftStart] = useState("09:00");
   const [shiftEnd, setShiftEnd] = useState("18:00");
   const [shiftNight, setShiftNight] = useState(false);
+  const [shiftGrace, setShiftGrace] = useState(15);
+  const [editingShiftId, setEditingShiftId] = useState<string | null>(null);
 
   // Enrollment form
   const [enrollEmpId, setEnrollEmpId] = useState("");
@@ -205,17 +207,66 @@ export default function HrCommandCenterPage() {
     }
   }
 
-  async function addShift(e: React.FormEvent) {
+  async function saveShift(e: React.FormEvent) {
     e.preventDefault();
+    const isEdit = Boolean(editingShiftId);
     const res = await fetch("/api/crm/shifts", {
-      method: "POST",
+      method: isEdit ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: shiftName, startTime: shiftStart, endTime: shiftEnd, isOvernight: shiftNight }),
+      body: JSON.stringify({
+        id: editingShiftId ?? undefined,
+        name: shiftName,
+        startTime: shiftStart,
+        endTime: shiftEnd,
+        isOvernight: shiftNight,
+        gracePeriodMins: shiftGrace,
+      }),
     });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
     if (res.ok) {
       setShiftName("");
-      setNotice("Shift policy created.");
+      setShiftStart("09:00");
+      setShiftEnd("18:00");
+      setShiftNight(false);
+      setShiftGrace(15);
+      setEditingShiftId(null);
+      setNotice(isEdit ? "Shift policy updated." : "Shift policy created.");
       load();
+    } else {
+      setNotice(json.error ?? "Unable to save shift policy.");
+    }
+  }
+
+  function startEditShift(s: ShiftItem) {
+    setEditingShiftId(s.id);
+    setShiftName(s.name);
+    setShiftStart(s.start_time.slice(0, 5));
+    setShiftEnd(s.end_time.slice(0, 5));
+    setShiftNight(Boolean(s.is_overnight));
+    setShiftGrace(s.grace_period_mins ?? 15);
+  }
+
+  function cancelEditShift() {
+    setEditingShiftId(null);
+    setShiftName("");
+    setShiftStart("09:00");
+    setShiftEnd("18:00");
+    setShiftNight(false);
+    setShiftGrace(15);
+  }
+
+  async function deleteShift(s: ShiftItem) {
+    if (!window.confirm(`Delete shift "${s.name}"?`)) return;
+    const res = await fetch(`/api/crm/shifts?id=${encodeURIComponent(s.id)}`, {
+      method: "DELETE",
+    });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    if (res.ok) {
+      if (editingShiftId === s.id) cancelEditShift();
+      setNotice(`Deleted shift "${s.name}".`);
+      load();
+    } else {
+      setNotice(json.error ?? "Unable to delete shift.");
     }
   }
 
@@ -576,22 +627,70 @@ export default function HrCommandCenterPage() {
           </div>
 
           <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
-            <h2 className="font-bold text-[15px]">Shift Policies &amp; Night Shifts</h2>
-            <form onSubmit={addShift} className="grid grid-cols-2 gap-2">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-[15px]">Shift Policies &amp; Night Shifts</h2>
+              {editingShiftId && (
+                <button
+                  type="button"
+                  onClick={cancelEditShift}
+                  className="text-xs font-semibold text-[#64748B] hover:text-[#071F45]"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+            <form onSubmit={saveShift} className="grid grid-cols-2 gap-2">
               <input required value={shiftName} onChange={(e) => setShiftName(e.target.value)} placeholder="Shift Name" className="col-span-2 h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
               <input type="time" value={shiftStart} onChange={(e) => setShiftStart(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
               <input type="time" value={shiftEnd} onChange={(e) => setShiftEnd(e.target.value)} className="h-9 rounded-lg border border-[#E2E8F0] px-2.5 text-xs" />
-              <label className="flex items-center gap-2 text-xs text-[#475569]">
-                <input type="checkbox" checked={shiftNight} onChange={(e) => setShiftNight(e.target.checked)} />
-                Overnight Shift
-              </label>
-              <button type="submit" className="h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold">Create Shift</button>
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-1.5 text-xs text-[#475569]">
+                  <input type="checkbox" checked={shiftNight} onChange={(e) => setShiftNight(e.target.checked)} />
+                  Overnight
+                </label>
+                <label className="flex items-center gap-1 text-xs text-[#475569]">
+                  Grace
+                  <input
+                    type="number"
+                    min={0}
+                    max={120}
+                    value={shiftGrace}
+                    onChange={(e) => setShiftGrace(Number(e.target.value))}
+                    className="w-14 h-8 rounded-lg border border-[#E2E8F0] px-2 text-xs"
+                  />
+                  m
+                </label>
+              </div>
+              <button type="submit" className="h-9 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-xs font-semibold">
+                {editingShiftId ? "Update Shift" : "Create Shift"}
+              </button>
             </form>
             <div className="divide-y divide-[#F1F5F9] text-xs">
+              {shifts.length === 0 && (
+                <p className="py-3 text-[#64748B]">No shift policies created yet. Add your company shifts above.</p>
+              )}
               {shifts.map((s) => (
-                <div key={s.id} className="py-2 flex justify-between">
-                  <span className="font-semibold text-[#071F45]">{s.name} {s.is_overnight ? "(Night)" : ""}</span>
-                  <span className="font-mono text-[#64748B]">{s.start_time} – {s.end_time} (Grace {s.grace_period_mins}m)</span>
+                <div key={s.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-semibold text-[#071F45]">{s.name} {s.is_overnight ? "(Night)" : ""}</span>
+                    <span className="ml-2 font-mono text-[#64748B]">{s.start_time} – {s.end_time} (Grace {s.grace_period_mins}m)</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => startEditShift(s)}
+                      className="px-2.5 py-1 rounded-md border border-[#E2E8F0] hover:bg-[#F8FAFC] text-[11px] font-semibold text-[#071F45]"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteShift(s)}
+                      className="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
