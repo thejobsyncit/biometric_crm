@@ -84,8 +84,11 @@ export async function GET() {
   const auth = await requireCustomerAuth(["hr_admin", "super_admin"]);
   if ("error" in auth) return auth.error;
   const employees = await listTenantEmployees(auth.session.tenantId);
-  const prefix = auth.session.tenantCode.slice(0, 3).toUpperCase() || "EMP";
-  const nextAutoCode = computeTenantNextCode(employees, prefix);
+  const nextAutoCode = await generateRoleEmployeeCode(
+    "employee",
+    auth.session.tenantId,
+    auth.session.tenantCode
+  );
   return NextResponse.json({ employees, nextAutoCode });
 }
 

@@ -1,6 +1,6 @@
 import { d1All } from "@/lib/db/d1";
 
-async function nextGlobalPrefixedCode(prefix: "CD" | "HR"): Promise<string> {
+async function nextGlobalPrefixedCode(prefix: "CD" | "HR" | "EM"): Promise<string> {
   const rows = await d1All<{ employee_code: string }>(
     `SELECT employee_code FROM employees WHERE UPPER(employee_code) LIKE ?`,
     [`${prefix}%`]
@@ -19,8 +19,8 @@ async function nextGlobalPrefixedCode(prefix: "CD" | "HR"): Promise<string> {
 
 export async function generateRoleEmployeeCode(
   role: string,
-  tenantId: string,
-  tenantCode: string
+  _tenantId: string,
+  _tenantCode: string
 ): Promise<string> {
   if (role === "super_admin") {
     return nextGlobalPrefixedCode("CD");
@@ -28,20 +28,5 @@ export async function generateRoleEmployeeCode(
   if (role === "hr_admin") {
     return nextGlobalPrefixedCode("HR");
   }
-  const existingCodes = await d1All<{ employee_code: string }>(
-    `SELECT employee_code FROM employees WHERE tenant_id = ?`,
-    [tenantId]
-  );
-  const prefix = tenantCode.slice(0, 3).toUpperCase() || "EMP";
-  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`^${escaped}-(\\d+)$`, "i");
-  let maxNum = 100;
-  for (const emp of existingCodes) {
-    const match = re.exec(emp.employee_code.trim());
-    if (match) {
-      const n = Number.parseInt(match[1], 10);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  return `${prefix}-${String(maxNum + 1).padStart(4, "0")}`;
+  return nextGlobalPrefixedCode("EM");
 }
