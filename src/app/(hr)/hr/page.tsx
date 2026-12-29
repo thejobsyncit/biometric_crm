@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { PrintablePayslipModal, type PrintablePayslip } from "@/components/ui/PrintablePayslipModal";
 import { LeaveTypesManager } from "@/components/ui/LeaveTypesManager";
-import { formatIstDateTime, formatIstTime, getIstMonthKey } from "@/lib/time/ist";
+import { formatIstDateTime, formatIstTime, getIstDateString, getIstMonthKey } from "@/lib/time/ist";
 
 interface HrOverviewData {
   date: string;
@@ -133,6 +133,7 @@ export default function HrCommandCenterPage() {
   const [shiftNight, setShiftNight] = useState(false);
   const [shiftGrace, setShiftGrace] = useState(15);
   const [editingShiftId, setEditingShiftId] = useState<string | null>(null);
+  const [shiftEmpSearch, setShiftEmpSearch] = useState("");
 
   // Enrollment form
   const [enrollEmpId, setEnrollEmpId] = useState("");
@@ -141,6 +142,7 @@ export default function HrCommandCenterPage() {
   const [enrollMode, setEnrollMode] = useState<"fingerprint" | "face" | "rfid">("fingerprint");
 
   // Payroll month, mode & editor state
+  const [attendanceDate, setAttendanceDate] = useState(getIstDateString());
   const [monthKey, setMonthKey] = useState(getIstMonthKey());
   const [prorataEnabled, setProrataEnabled] = useState(false);
   const [editingProfile, setEditingProfile] = useState<PayrollProfileItem | null>(null);
@@ -157,7 +159,7 @@ export default function HrCommandCenterPage() {
     try {
       setLoadError(null);
       const opts: RequestInit = { cache: "no-store", credentials: "include" };
-      const hrRes = await fetch("/api/crm/hr/overview", opts);
+      const hrRes = await fetch(`/api/crm/hr/overview?date=${encodeURIComponent(attendanceDate)}`, opts);
       if (hrRes.ok) {
         const hr = (await hrRes.json()) as HrOverviewData;
         setData(hr);
@@ -496,8 +498,26 @@ export default function HrCommandCenterPage() {
       {tab === "live" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           <div className="lg:col-span-2 rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden">
-            <div className="px-5 py-3 border-b border-[#E2E8F0] font-bold text-[14px]">
-              Company Attendance ({data.date})
+            <div className="px-5 py-3 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-[14px]">Company Attendance ({data.date})</span>
+              <input
+                type="date"
+                value={attendanceDate}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setAttendanceDate(next);
+                  fetch(`/api/crm/hr/overview?date=${encodeURIComponent(next)}`, {
+                    cache: "no-store",
+                    credentials: "include",
+                  })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((hr: HrOverviewData | null) => {
+                      if (hr) setData(hr);
+                    })
+                    .catch(() => {});
+                }}
+                className="h-8 rounded-lg border border-[#E2E8F0] px-2.5 text-xs font-medium"
+              />
             </div>
             <table className="w-full text-[13px] text-left">
               <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
@@ -729,9 +749,29 @@ export default function HrCommandCenterPage() {
           </div>
 
           <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
-            <h2 className="font-bold text-[15px]">Assign Shift to Employees</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-bold text-[15px]">Assign Shift to Employees</h2>
+              <input
+                type="search"
+                value={shiftEmpSearch}
+                onChange={(e) => setShiftEmpSearch(e.target.value)}
+                placeholder="Search by name, code, or department..."
+                className="h-8 w-full sm:w-64 rounded-lg border border-[#E2E8F0] px-3 text-xs"
+              />
+            </div>
             <div className="divide-y divide-[#F1F5F9] text-xs">
-              {data.employees.filter((e) => e.is_active === 1).map((emp) => (
+              {data.employees
+                .filter((e) => {
+                  if (e.is_active !== 1) return false;
+                  const q = shiftEmpSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    e.full_name.toLowerCase().includes(q) ||
+                    e.employee_code.toLowerCase().includes(q) ||
+                    (e.department ?? "").toLowerCase().includes(q)
+                  );
+                })
+                .map((emp) => (
                 <div key={emp.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <span className="font-semibold text-[#071F45]">{emp.full_name}</span>{" "}

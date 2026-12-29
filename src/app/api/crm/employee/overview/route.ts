@@ -83,7 +83,7 @@ export async function GET() {
          FROM attendance_daily
          WHERE employee_id = ? AND tenant_id = ?
          ORDER BY shift_date DESC
-         LIMIT 31`,
+         LIMIT 90`,
         [session.id, session.tenantId]
       ),
       d1All(

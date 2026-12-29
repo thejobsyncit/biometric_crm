@@ -90,6 +90,10 @@ export default function EmployeeWorkspacePage() {
   const [regCheckOut, setRegCheckOut] = useState("");
   const [regReason, setRegReason] = useState("");
 
+  // Date-wise attendance filter
+  const [attFromDate, setAttFromDate] = useState("");
+  const [attToDate, setAttToDate] = useState("");
+
   // Leave apply state
   const [leaveTypeId, setLeaveTypeId] = useState("lt-cl");
   const [startDate, setStartDate] = useState(getIstDateString());
@@ -274,9 +278,51 @@ export default function EmployeeWorkspacePage() {
       {tab === "attendance" && (
         <div className="space-y-5">
           <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-x-auto">
-            <div className="px-5 py-3 border-b border-[#E2E8F0] flex justify-between items-center">
-              <span className="font-bold text-[14px]">Biometric Attendance History (Read-Only)</span>
-              <span className="text-xs text-[#64748B]">Captured directly from authorized terminals</span>
+            <div className="px-5 py-3 border-b border-[#E2E8F0] flex flex-wrap justify-between items-center gap-3">
+              <div>
+                <span className="font-bold text-[14px]">Biometric Attendance History (Date-Wise)</span>
+                <p className="text-xs text-[#64748B]">Captured directly from authorized terminals (IST)</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  type="date"
+                  value={attFromDate}
+                  onChange={(e) => setAttFromDate(e.target.value)}
+                  aria-label="From date"
+                  className="h-8 rounded-lg border border-[#E2E8F0] px-2 text-xs"
+                />
+                <span className="text-[#64748B]">to</span>
+                <input
+                  type="date"
+                  value={attToDate}
+                  onChange={(e) => setAttToDate(e.target.value)}
+                  aria-label="To date"
+                  className="h-8 rounded-lg border border-[#E2E8F0] px-2 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const today = getIstDateString();
+                    setAttFromDate(today);
+                    setAttToDate(today);
+                  }}
+                  className="px-2.5 h-8 rounded-lg border border-[#E2E8F0] hover:bg-[#F8FAFC] font-semibold text-[#071F45]"
+                >
+                  Today
+                </button>
+                {(attFromDate || attToDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttFromDate("");
+                      setAttToDate("");
+                    }}
+                    className="px-2.5 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-[#475569]"
+                  >
+                    All Dates
+                  </button>
+                )}
+              </div>
             </div>
             <table className="w-full text-[13px] text-left">
               <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
@@ -291,7 +337,9 @@ export default function EmployeeWorkspacePage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {data.attendanceHistory.map((r) => (
+                {data.attendanceHistory
+                  .filter((r) => (!attFromDate || r.shift_date >= attFromDate) && (!attToDate || r.shift_date <= attToDate))
+                  .map((r) => (
                   <tr key={r.id}>
                     <td className="px-4 py-2.5 font-mono font-semibold">{r.shift_date}</td>
                     <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_in_at)}</td>
