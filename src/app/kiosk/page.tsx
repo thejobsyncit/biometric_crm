@@ -9,11 +9,13 @@ import {
 } from '@/lib/auth/webauthn-client';
 
 export default function MobileBiometricKioskPage() {
-  const [serialNumber, setSerialNumber] = useState('ZKT-MG-0001');
+  const [serialNumber, setSerialNumber] = useState('ZKT-MG-0002');
   const [deviceToken, setDeviceToken] = useState('');
-  const [deviceUserId, setDeviceUserId] = useState('114');
+  const [deviceUserId, setDeviceUserId] = useState('');
   const [verifyMode, setVerifyMode] = useState<'fingerprint' | 'face'>('fingerprint');
   const [statusCode, setStatusCode] = useState<0 | 1>(0);
+  const [simpleMode, setSimpleMode] = useState(false);
+  const [showTerminalConfig, setShowTerminalConfig] = useState(false);
   const [bioSupported, setBioSupported] = useState(true);
   const [bioWarning, setBioWarning] = useState<string | null>(null);
   const [enrolledCount, setEnrolledCount] = useState(0);
@@ -28,15 +30,49 @@ export default function MobileBiometricKioskPage() {
       getStoredCredentials().filter((c) => c.employeeCode === `BADGE-${deviceUserId}`).length
     );
 
-    // Restore saved terminal config on the phone
+    // Restore saved terminal config or URL query params (?sn=...&token=...&badge=...)
     try {
+      const params = new URLSearchParams(window.location.search);
+      const urlSn = params.get('sn')?.trim();
+      const urlToken = params.get('token')?.trim();
+      const urlBadge = params.get('badge')?.trim();
+      const urlMode = params.get('mode')?.trim();
+
+      if (urlMode === 'badge') {
+        setSimpleMode(true);
+      }
+
       const savedSerial = window.localStorage.getItem('gjs_kiosk_serial');
       const savedToken = window.localStorage.getItem('gjs_kiosk_token');
-      if (savedSerial) setSerialNumber(savedSerial);
-      if (savedToken) setDeviceToken(savedToken);
+
+      if (urlSn) {
+        setSerialNumber(urlSn);
+        window.localStorage.setItem('gjs_kiosk_serial', urlSn);
+      } else if (savedSerial) {
+        setSerialNumber(savedSerial);
+      }
+
+      if (urlToken) {
+        setDeviceToken(urlToken);
+        window.localStorage.setItem('gjs_kiosk_token', urlToken);
+      } else if (savedToken) {
+        setDeviceToken(savedToken);
+      }
+
+      if (urlBadge) {
+        setDeviceUserId(urlBadge);
+      }
     } catch {
       // ignore storage errors
     }
+  }, []);
+
+  useEffect(() => {
+    setEnrolledCount(
+      deviceUserId.trim()
+        ? getStoredCredentials().filter((c) => c.employeeCode === `BADGE-${deviceUserId}`).length
+        : 0
+    );
   }, [deviceUserId]);
 
   const saveTerminalConfig = (sn: string, tok: string) => {
@@ -70,7 +106,70 @@ export default function MobileBiometricKioskPage() {
     }
   };
 
-  const sendHardwarePunch = async (withWebAuthn: boolean) => {
+  const handleSmartBadgePunch = async (punchStatus: 0 | 1) => {
+    if (!serialNumber.trim() || !deviceToken.trim() || !deviceUserId.trim()) {
+      setResult({
+        ok: false,
+        text: 'Enter Device Serial, Device Token (bio_...), and Badge ID first.',
+      });
+      return;
+    }
+
+    setBusy(true);
+    setResult(null);
+    saveTerminalConfig(serialNumber.trim(), deviceToken.trim());
+
+    try {
+      const badgeKey = `BADGE-${deviceUserId.trim()}`;
+      const hasLocalCred = getStoredCredentials().some((c) => c.employeeCode === badgeKey);
+      if (!hasLocalCred) {
+        await enrollDeviceBiometric(badgeKey, `Badge #${deviceUserId.trim()}`);
+        setEnrolledCount(
+          getStoredCredentials().filter((c) => c.employeeCode === badgeKey).length
+        );
+      } else {
+        await verifyDeviceBiometric(badgeKey);
+      }
+
+      const res = await fetch('/api/biometric/events', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Device-Serial': serialNumber.trim(),
+          'X-Device-Token': deviceToken.trim(),
+        },
+        body: JSON.stringify({
+          event: {
+            deviceUserId: deviceUserId.trim(),
+            capturedAt: new Date().toISOString(),
+            verifyMode: 'fingerprint',
+            hardwareStatusCode: punchStatus,
+          },
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setResult({ ok: false, text: `${res.status}: ${data.error ?? 'Ingestion failed.'}` });
+        return;
+      }
+
+      setResult({
+        ok: true,
+        text: `${punchStatus === 0 ? 'Check-In' : 'Check-Out'} verified with Fingerprint! Processed: ${data.processed ?? 0}`,
+      });
+    } catch (err) {
+      setResult({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Fingerprint verification failed.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendHardwarePunch = async (withWebAuthn: boolean, overrideStatus?: 0 | 1) => {
+    const activeStatus = overrideStatus ?? statusCode;
     if (!serialNumber.trim() || !deviceToken.trim() || !deviceUserId.trim()) {
       setResult({
         ok: false,
@@ -100,7 +199,7 @@ export default function MobileBiometricKioskPage() {
             deviceUserId: deviceUserId.trim(),
             capturedAt: new Date().toISOString(),
             verifyMode,
-            hardwareStatusCode: statusCode,
+            hardwareStatusCode: activeStatus,
           },
         }),
       });
@@ -151,40 +250,74 @@ export default function MobileBiometricKioskPage() {
           </div>
         </div>
 
-        {!bioSupported && bioWarning && (
+        {!bioSupported && !simpleMode && bioWarning && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-900">
             {bioWarning}
           </div>
         )}
 
+        <div className="flex rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1 text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => setSimpleMode(false)}
+            className={`flex-1 py-1.5 rounded-md ${!simpleMode ? 'bg-white text-[#071F45] shadow-xs' : 'text-[#64748B]'}`}
+          >
+            Biometric Scan
+          </button>
+          <button
+            type="button"
+            onClick={() => setSimpleMode(true)}
+            className={`flex-1 py-1.5 rounded-md ${simpleMode ? 'bg-white text-[#071F45] shadow-xs' : 'text-[#64748B]'}`}
+          >
+            Quick Badge Punch
+          </button>
+        </div>
+
         <div className="space-y-3">
-          <div>
-            <label className="block text-[12px] font-semibold text-[#071F45] mb-1">
-              Authorized Device Serial
-            </label>
-            <input
-              type="text"
-              value={serialNumber}
-              onChange={(e) => setSerialNumber(e.target.value)}
-              placeholder="e.g., BIO-001"
-              className={`${inputClass} font-mono`}
-            />
-          </div>
+          {simpleMode && deviceToken.trim() && !showTerminalConfig ? (
+            <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs">
+              <span className="font-semibold text-emerald-800">
+                Terminal: <span className="font-mono">{serialNumber}</span> (Ready)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowTerminalConfig(true)}
+                className="text-[#057B95] font-semibold hover:underline"
+              >
+                Change
+              </button>
+            </div>
+          ) : (
+            <>
+              <div>
+                <label className="block text-[12px] font-semibold text-[#071F45] mb-1">
+                  Authorized Device Serial
+                </label>
+                <input
+                  type="text"
+                  value={serialNumber}
+                  onChange={(e) => setSerialNumber(e.target.value)}
+                  placeholder="e.g., ZKT-MG-0002"
+                  className={`${inputClass} font-mono`}
+                />
+              </div>
 
-          <div>
-            <label className="block text-[12px] font-semibold text-[#071F45] mb-1">
-              Device Auth Token (from Provider Portal)
-            </label>
-            <input
-              type="password"
-              value={deviceToken}
-              onChange={(e) => setDeviceToken(e.target.value)}
-              placeholder="bio_..."
-              className={`${inputClass} font-mono`}
-            />
-          </div>
+              <div>
+                <label className="block text-[12px] font-semibold text-[#071F45] mb-1">
+                  Device Auth Token (from Provider Portal)
+                </label>
+                <input
+                  type="password"
+                  value={deviceToken}
+                  onChange={(e) => setDeviceToken(e.target.value)}
+                  placeholder="bio_..."
+                  className={`${inputClass} font-mono`}
+                />
+              </div>
+            </>
+          )}
 
-          <div className="grid grid-cols-2 gap-3">
+          {simpleMode ? (
             <div>
               <label className="block text-[12px] font-semibold text-[#071F45] mb-1">
                 Employee Badge ID
@@ -193,39 +326,56 @@ export default function MobileBiometricKioskPage() {
                 type="text"
                 value={deviceUserId}
                 onChange={(e) => setDeviceUserId(e.target.value)}
-                placeholder="e.g., 114"
-                className={`${inputClass} font-mono`}
+                placeholder="Enter your Badge ID (e.g., 116, 117)"
+                className={`${inputClass} font-mono text-base`}
               />
             </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[12px] font-semibold text-[#071F45] mb-1">
+                    Employee Badge ID
+                  </label>
+                  <input
+                    type="text"
+                    value={deviceUserId}
+                    onChange={(e) => setDeviceUserId(e.target.value)}
+                    placeholder="e.g., 114"
+                    className={`${inputClass} font-mono`}
+                  />
+                </div>
 
-            <div>
-              <label className="block text-[12px] font-semibold text-[#071F45] mb-1">
-                Punch Type
-              </label>
-              <select
-                value={statusCode}
-                onChange={(e) => setStatusCode(Number(e.target.value) as 0 | 1)}
-                className={inputClass}
-              >
-                <option value={0}>Check-In (0)</option>
-                <option value={1}>Check-Out (1)</option>
-              </select>
-            </div>
-          </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-[#071F45] mb-1">
+                    Punch Type
+                  </label>
+                  <select
+                    value={statusCode}
+                    onChange={(e) => setStatusCode(Number(e.target.value) as 0 | 1)}
+                    className={inputClass}
+                  >
+                    <option value={0}>Check-In (0)</option>
+                    <option value={1}>Check-Out (1)</option>
+                  </select>
+                </div>
+              </div>
 
-          <div>
-            <label className="block text-[12px] font-semibold text-[#071F45] mb-1">
-              Reported Verify Mode
-            </label>
-            <select
-              value={verifyMode}
-              onChange={(e) => setVerifyMode(e.target.value as 'fingerprint' | 'face')}
-              className={inputClass}
-            >
-              <option value="fingerprint">Fingerprint</option>
-              <option value="face">Face ID</option>
-            </select>
-          </div>
+              <div>
+                <label className="block text-[12px] font-semibold text-[#071F45] mb-1">
+                  Reported Verify Mode
+                </label>
+                <select
+                  value={verifyMode}
+                  onChange={(e) => setVerifyMode(e.target.value as 'fingerprint' | 'face')}
+                  className={inputClass}
+                >
+                  <option value="fingerprint">Fingerprint</option>
+                  <option value="face">Face ID</option>
+                </select>
+              </div>
+            </>
+          )}
         </div>
 
         {result && (
@@ -240,36 +390,57 @@ export default function MobileBiometricKioskPage() {
           </div>
         )}
 
-        <div className="space-y-2.5 pt-1">
-          <button
-            type="button"
-            onClick={handleEnrollBadge}
-            disabled={!bioSupported || busy}
-            className="w-full h-11 rounded-lg border border-[#E2E8F0] bg-[#F3F4F6] hover:bg-[#E2E8F0]/70 text-[#071F45] text-[13px] font-semibold disabled:opacity-50"
-          >
-            {enrolledCount > 0
-              ? `Re-enroll Phone Biometric for Badge #${deviceUserId}`
-              : `1. Enroll Phone Fingerprint / Face ID for Badge #${deviceUserId}`}
-          </button>
+        {simpleMode ? (
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => handleSmartBadgePunch(0)}
+              disabled={!bioSupported || busy}
+              className="h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold disabled:opacity-50"
+            >
+              {busy ? 'Scanning...' : 'Check In (Fingerprint)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSmartBadgePunch(1)}
+              disabled={!bioSupported || busy}
+              className="h-12 rounded-xl bg-[#071F45] hover:bg-[#054F6B] text-white text-sm font-bold disabled:opacity-50"
+            >
+              {busy ? 'Scanning...' : 'Check Out (Fingerprint)'}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5 pt-1">
+            <button
+              type="button"
+              onClick={handleEnrollBadge}
+              disabled={!bioSupported || busy}
+              className="w-full h-11 rounded-lg border border-[#E2E8F0] bg-[#F3F4F6] hover:bg-[#E2E8F0]/70 text-[#071F45] text-[13px] font-semibold disabled:opacity-50"
+            >
+              {enrolledCount > 0
+                ? `Re-enroll Phone Biometric for Badge #${deviceUserId}`
+                : `1. Enroll Phone Fingerprint / Face ID for Badge #${deviceUserId}`}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => sendHardwarePunch(true)}
-            disabled={!bioSupported || busy || enrolledCount === 0}
-            className="w-full h-11 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold disabled:opacity-50"
-          >
-            2. Verify Phone Fingerprint / Face ID &amp; Send Punch
-          </button>
+            <button
+              type="button"
+              onClick={() => sendHardwarePunch(true)}
+              disabled={!bioSupported || busy || enrolledCount === 0}
+              className="w-full h-11 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold disabled:opacity-50"
+            >
+              2. Verify Phone Fingerprint / Face ID &amp; Send Punch
+            </button>
 
-          <button
-            type="button"
-            onClick={() => sendHardwarePunch(false)}
-            disabled={busy}
-            className="w-full h-10 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#475569] text-[12px] font-semibold disabled:opacity-50"
-          >
-            Send Direct Test Punch (Skip WebAuthn)
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => sendHardwarePunch(false)}
+              disabled={busy}
+              className="w-full h-10 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#475569] text-[12px] font-semibold disabled:opacity-50"
+            >
+              Send Direct Test Punch (Skip WebAuthn)
+            </button>
+          </div>
+        )}
       </div>
     </main>
   );
