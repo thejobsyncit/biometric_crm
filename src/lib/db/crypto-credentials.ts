@@ -30,13 +30,27 @@ async function getAesKey(): Promise<CryptoKey> {
   ]);
 }
 
+import type { CloudDbProviderId } from "@/lib/db/cloud-providers";
+
 export interface CompanyOwnedDbCredentials {
   engine: "cloudflare_d1" | "http_sql_bridge" | "postgres_http" | "turso_libsql";
+  cloudProvider?: CloudDbProviderId;
   hostLabel: string;
+  // Cloudflare D1
   accountId?: string;
   databaseId?: string;
+  // Supabase / Turso / HTTP SQL Bridge
+  projectUrl?: string;
   endpointUrl?: string;
   apiToken?: string;
+  // Cloud PostgreSQL (URI or Host/Port/User/Pass)
+  connectionUri?: string;
+  host?: string;
+  port?: number;
+  databaseName?: string;
+  username?: string;
+  password?: string;
+  sslMode?: "require" | "verify-full" | "prefer" | "disable";
 }
 
 export async function encryptDbCredentials(

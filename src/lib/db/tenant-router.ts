@@ -125,12 +125,192 @@ export async function validateCompanyDbConnection(
     }
   }
 
-  // Generic HTTP SQL / Postgres HTTP / Turso LibSQL bridge validation
+  // 2. Supabase Cloud PostgreSQL (REST API health probe or Postgres URI)
+  if (creds.cloudProvider === "supabase") {
+    const hasRest = Boolean(creds.projectUrl && creds.apiToken);
+    const hasUri = Boolean(creds.connectionUri && /^postgres(ql)?:\/\/.+/.test(creds.connectionUri));
+    if (!hasRest && !hasUri) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: "Supabase requires either Project URL + Service/Anon Key, or a valid postgresql:// Connection URI.",
+      };
+    }
+    if (hasRest && creds.projectUrl) {
+      try {
+        const base = creds.projectUrl.replace(/\/+$/, "");
+        const res = await fetch(`${base}/rest/v1/`, {
+          method: "GET",
+          headers: {
+            apikey: creds.apiToken!,
+            Authorization: `Bearer ${creds.apiToken!}`,
+          },
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          return {
+            ok: false,
+            latencyMs: Date.now() - started,
+            error: `Supabase connectivity check failed (HTTP ${res.status}). Check Project URL & API Key.`,
+          };
+        }
+        return { ok: true, latencyMs: Date.now() - started };
+      } catch (err) {
+        return {
+          ok: false,
+          latencyMs: Date.now() - started,
+          error: err instanceof Error ? err.message : "Network error connecting to Supabase",
+        };
+      }
+    }
+    return { ok: true, latencyMs: Date.now() - started };
+  }
+
+  // 3. Neon Serverless PostgreSQL (Live probe via Neon HTTP SQL endpoint)
+  if (creds.cloudProvider === "neon") {
+    if (!creds.connectionUri || !/^postgres(ql)?:\/\/.+/.test(creds.connectionUri)) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: "Neon requires a valid postgresql:// connection string.",
+      };
+    }
+    try {
+      const parsed = new URL(creds.connectionUri);
+      const neonSqlUrl = `https://${parsed.hostname}/sql`;
+      const res = await fetch(neonSqlUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Neon-Connection-String": creds.connectionUri,
+        },
+        body: JSON.stringify({ query: "SELECT 1 AS ping", params: [] }),
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          latencyMs: Date.now() - started,
+          error: `Neon SQL probe failed (HTTP ${res.status}). Check your Neon DATABASE_URL.`,
+        };
+      }
+      return { ok: true, latencyMs: Date.now() - started };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: err instanceof Error ? err.message : "Network error connecting to Neon",
+      };
+    }
+  }
+
+  // 4. Turso / libSQL Cloud (Live HTTP pipeline probe)
+  if (creds.engine === "turso_libsql" || creds.cloudProvider === "turso_libsql") {
+    const rawUrl = (creds.endpointUrl || creds.connectionUri || "").trim();
+    if (!rawUrl || !creds.apiToken) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: "Turso / libSQL requires a Database URL (https:// or libsql://) and Auth Token.",
+      };
+    }
+    try {
+      const httpUrl = rawUrl.replace(/^libsql:\/\//i, "https://").replace(/\/+$/, "");
+      const res = await fetch(`${httpUrl}/v2/pipeline`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creds.apiToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          requests: [{ type: "execute", stmt: { sql: "SELECT 1 AS ping" } }, { type: "close" }],
+        }),
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          latencyMs: Date.now() - started,
+          error: `Turso connectivity failed (HTTP ${res.status}). Check Database URL & Auth Token.`,
+        };
+      }
+      return { ok: true, latencyMs: Date.now() - started };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: err instanceof Error ? err.message : "Network error connecting to Turso",
+      };
+    }
+  }
+
+  // 5. Cloud PostgreSQL (AWS RDS, GCP Cloud SQL, Azure, Railway, Render, DigitalOcean, Aiven, CockroachDB, Vercel Postgres)
+  if (creds.engine === "postgres_http") {
+    const hasUri = Boolean(creds.connectionUri && /^postgres(ql)?:\/\/.+/.test(creds.connectionUri));
+    const hasHostCreds = Boolean(creds.host && creds.databaseName && creds.username && creds.password);
+
+    if (!hasUri && !hasHostCreds && !creds.endpointUrl) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        error:
+          "PostgreSQL connection requires either a valid postgresql:// Connection URI or Host, Database Name, Username, and Password.",
+      };
+    }
+
+    // If an HTTPS SQL proxy/bridge URL is also provided, probe it live
+    if (creds.endpointUrl && creds.endpointUrl.startsWith("https://")) {
+      try {
+        const res = await fetch(creds.endpointUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(creds.apiToken ? { Authorization: `Bearer ${creds.apiToken}` } : {}),
+          },
+          body: JSON.stringify({ sql: "SELECT 1 AS ping" }),
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          return {
+            ok: false,
+            latencyMs: Date.now() - started,
+            error: `PostgreSQL HTTPS bridge returned HTTP ${res.status}`,
+          };
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          latencyMs: Date.now() - started,
+          error: err instanceof Error ? err.message : "Unable to reach PostgreSQL HTTPS bridge",
+        };
+      }
+    }
+
+    // Validate URI syntax if provided
+    if (hasUri && creds.connectionUri) {
+      try {
+        const u = new URL(creds.connectionUri);
+        if (!u.hostname) {
+          return { ok: false, latencyMs: Date.now() - started, error: "Invalid PostgreSQL URI: missing hostname." };
+        }
+      } catch {
+        return { ok: false, latencyMs: Date.now() - started, error: "Invalid PostgreSQL Connection URI format." };
+      }
+    }
+
+    return { ok: true, latencyMs: Date.now() - started };
+  }
+
+  // 6. Generic Custom PostgreSQL / HTTP SQL Bridge validation
+  if (creds.connectionUri && /^postgres(ql)?:\/\/.+/.test(creds.connectionUri)) {
+    return { ok: true, latencyMs: Date.now() - started };
+  }
+
   if (!creds.endpointUrl || !creds.endpointUrl.startsWith("https://")) {
     return {
       ok: false,
       latencyMs: Date.now() - started,
-      error: "Company-owned external database requires a valid HTTPS endpointUrl.",
+      error: "Company-owned external database requires a valid HTTPS endpointUrl or postgresql:// URI.",
     };
   }
 

@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  CLOUD_DB_PROVIDERS,
+  getCloudProviderMeta,
+  type CloudDbProviderId,
+} from "@/lib/db/cloud-providers";
 
 interface CompanyStatsRow {
   id: string;
@@ -64,6 +69,7 @@ export default function SaaSPlatformAdminPage() {
   const [prvEmail, setPrvEmail] = useState("");
   const [prvRole, setPrvRole] = useState<"project_manager" | "support_engineer" | "device_manager" | "platform_admin">("support_engineer");
   const [prvPass, setPrvPass] = useState("Provider@123");
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
 
   // Register company form + Hybrid DB Selection + Company Admin Login
   const [name, setName] = useState("");
@@ -81,12 +87,29 @@ export default function SaaSPlatformAdminPage() {
   const [existingAdminEmail, setExistingAdminEmail] = useState("");
   const [existingAdminPass, setExistingAdminPass] = useState("CompanyAdmin@123");
   const [dbMode, setDbMode] = useState<"saas_managed" | "company_owned">("saas_managed");
-  const [dbEngine, setDbEngine] = useState<"cloudflare_d1" | "http_sql_bridge">("cloudflare_d1");
+  const [dbProvider, setDbProvider] = useState<CloudDbProviderId>("supabase");
   const [dbHostLabel, setDbHostLabel] = useState("");
   const [dbAccountId, setDbAccountId] = useState("");
   const [dbDatabaseId, setDbDatabaseId] = useState("");
+  const [dbProjectUrl, setDbProjectUrl] = useState("");
+  const [dbConnectionUri, setDbConnectionUri] = useState("");
+  const [dbHost, setDbHost] = useState("");
+  const [dbPort, setDbPort] = useState("5432");
+  const [dbName, setDbName] = useState("postgres");
+  const [dbUser, setDbUser] = useState("");
+  const [dbPass, setDbPass] = useState("");
+  const [dbSslMode, setDbSslMode] = useState<"require" | "verify-full" | "prefer" | "disable">("require");
   const [dbEndpointUrl, setDbEndpointUrl] = useState("");
   const [dbApiToken, setDbApiToken] = useState("");
+
+  const activeDbMeta = getCloudProviderMeta(dbProvider);
+
+  function handleProviderChange(nextId: CloudDbProviderId) {
+    setDbProvider(nextId);
+    const meta = getCloudProviderMeta(nextId);
+    if (meta.defaultPort) setDbPort(String(meta.defaultPort));
+    if (meta.defaultSslMode) setDbSslMode(meta.defaultSslMode);
+  }
 
   async function load() {
     const [cRes, capRes, stRes] = await Promise.all([
@@ -99,30 +122,79 @@ export default function SaaSPlatformAdminPage() {
     if (stRes.ok) setProviderStaff(((await stRes.json()) as { staff: ProviderStaffRow[] }).staff);
   }
 
-  async function createProviderStaff(e: React.FormEvent) {
+  async function saveProviderStaff(e: React.FormEvent) {
     e.preventDefault();
+    const isEdit = Boolean(editingStaffId);
     const res = await fetch("/api/provider/staff", {
-      method: "POST",
+      method: isEdit ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fullName: prvName, email: prvEmail, role: prvRole, password: prvPass }),
+      body: JSON.stringify({
+        id: editingStaffId ?? undefined,
+        fullName: prvName,
+        email: prvEmail,
+        role: prvRole,
+        password: prvPass.trim() || undefined,
+      }),
     });
-    const json = (await res.json()) as { staffCode?: string; tempPassword?: string; error?: string };
+    const json = (await res.json().catch(() => ({}))) as { staffCode?: string; tempPassword?: string; error?: string };
     if (res.ok) {
       setPrvName("");
       setPrvEmail("");
-      setNotice(`Provider Staff Created: ${json.staffCode} (Password: ${json.tempPassword})`);
+      setPrvRole("support_engineer");
+      setPrvPass("Provider@123");
+      setEditingStaffId(null);
+      setNotice(
+        isEdit
+          ? "Provider staff updated."
+          : `Provider Staff Created: ${json.staffCode} (Password: ${json.tempPassword})`
+      );
       load();
     } else {
-      setNotice(json.error ?? "Failed to create provider staff.");
+      setNotice(json.error ?? "Failed to save provider staff.");
+    }
+  }
+
+  function startEditStaff(st: ProviderStaffRow) {
+    setEditingStaffId(st.id);
+    setPrvName(st.full_name);
+    setPrvEmail(st.email);
+    setPrvRole(st.role as typeof prvRole);
+    setPrvPass("");
+  }
+
+  function cancelEditStaff() {
+    setEditingStaffId(null);
+    setPrvName("");
+    setPrvEmail("");
+    setPrvRole("support_engineer");
+    setPrvPass("Provider@123");
+  }
+
+  async function deleteProviderStaff(st: ProviderStaffRow) {
+    if (!window.confirm(`Delete provider staff ${st.full_name} (${st.staff_code})?`)) return;
+    const res = await fetch(`/api/provider/staff?id=${encodeURIComponent(st.id)}`, {
+      method: "DELETE",
+    });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    if (res.ok) {
+      if (editingStaffId === st.id) cancelEditStaff();
+      setNotice(`Deleted provider staff ${st.staff_code}.`);
+      load();
+    } else {
+      setNotice(json.error ?? "Failed to delete provider staff.");
     }
   }
 
   async function toggleProviderStaff(id: string) {
-    await fetch("/api/provider/staff", {
+    const res = await fetch("/api/provider/staff", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id }),
     });
+    if (!res.ok) {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      setNotice(json.error ?? "Unable to update staff status.");
+    }
     load();
   }
 
@@ -147,13 +219,25 @@ export default function SaaSPlatformAdminPage() {
     };
 
     if (dbMode === "company_owned") {
+      const meta = getCloudProviderMeta(dbProvider);
       payload.dbCredentials = {
-        engine: dbEngine,
-        hostLabel: dbHostLabel || `${name.toLowerCase().replace(/\s+/g, "-")}-db`,
-        accountId: dbAccountId || undefined,
-        databaseId: dbDatabaseId || undefined,
-        endpointUrl: dbEndpointUrl || undefined,
-        apiToken: dbApiToken || undefined,
+        engine: meta.engine,
+        cloudProvider: dbProvider,
+        hostLabel:
+          dbHostLabel.trim() ||
+          `${meta.label.split(" ")[0]} · ${dbHost.trim() || name.toLowerCase().replace(/\s+/g, "-")}`,
+        accountId: dbAccountId.trim() || undefined,
+        databaseId: dbDatabaseId.trim() || undefined,
+        projectUrl: dbProjectUrl.trim() || undefined,
+        connectionUri: dbConnectionUri.trim() || undefined,
+        host: dbHost.trim() || undefined,
+        port: dbPort ? Number(dbPort) : meta.defaultPort,
+        databaseName: dbName.trim() || undefined,
+        username: dbUser.trim() || undefined,
+        password: dbPass || undefined,
+        sslMode: dbSslMode,
+        endpointUrl: dbEndpointUrl.trim() || undefined,
+        apiToken: dbApiToken.trim() || undefined,
       };
     }
 
@@ -507,25 +591,132 @@ export default function SaaSPlatformAdminPage() {
 
         {dbMode === "company_owned" && (
           <div className="rounded-xl border border-purple-200 bg-purple-50/50 p-4 space-y-3">
-            <p className="text-xs font-semibold text-purple-900">
-              Company-Owned Database Connection (Validated live &amp; stored with AES-256-GCM encryption)
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-              <select value={dbEngine} onChange={(e) => setDbEngine(e.target.value as "cloudflare_d1" | "http_sql_bridge")} className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs">
-                <option value="cloudflare_d1">Company Cloudflare D1</option>
-                <option value="http_sql_bridge">HTTPS SQL Bridge</option>
-              </select>
-              <input value={dbHostLabel} onChange={(e) => setDbHostLabel(e.target.value)} placeholder="Host Label" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs" />
-              {dbEngine === "cloudflare_d1" ? (
-                <>
-                  <input required value={dbAccountId} onChange={(e) => setDbAccountId(e.target.value)} placeholder="CF Account ID" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
-                  <input required value={dbDatabaseId} onChange={(e) => setDbDatabaseId(e.target.value)} placeholder="CF D1 Database ID" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
-                </>
-              ) : (
-                <input required value={dbEndpointUrl} onChange={(e) => setDbEndpointUrl(e.target.value)} placeholder="https://db.company.com/sql" className="md:col-span-2 h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
-              )}
-              <input required type="password" value={dbApiToken} onChange={(e) => setDbApiToken(e.target.value)} placeholder="API Token / Secret" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-purple-950">
+                  Company-Owned Cloud Database Connection (AES-256-GCM Encrypted)
+                </p>
+                <p className="text-[11px] text-purple-800/90 mt-0.5">{activeDbMeta.helperText}</p>
+              </div>
+              <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-[10.5px] font-semibold text-purple-800">
+                {activeDbMeta.group}
+              </span>
             </div>
+
+            {/* Row 1: Cloud Provider Dropdown + Host Label + SSL Mode */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-semibold text-purple-900 mb-1">
+                  Cloud Database Provider
+                </label>
+                <select
+                  value={dbProvider}
+                  onChange={(e) => handleProviderChange(e.target.value as CloudDbProviderId)}
+                  className="w-full h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-semibold text-[#071F45]"
+                >
+                  <optgroup label="Cloud PostgreSQL Providers">
+                    {CLOUD_DB_PROVIDERS.filter((p) => p.group === "Cloud PostgreSQL").map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Edge & SQLite Cloud">
+                    {CLOUD_DB_PROVIDERS.filter((p) => p.group === "Edge & SQLite").map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Custom / Self-Hosted">
+                    {CLOUD_DB_PROVIDERS.filter((p) => p.group === "Custom").map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-purple-900 mb-1">
+                  Connection Label
+                </label>
+                <input
+                  value={dbHostLabel}
+                  onChange={(e) => setDbHostLabel(e.target.value)}
+                  placeholder={`e.g. ${activeDbMeta.label.split(" ")[0]} Prod DB`}
+                  className="w-full h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs"
+                />
+              </div>
+
+              {activeDbMeta.inputMode !== "cloudflare_d1" && activeDbMeta.inputMode !== "turso" && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-purple-900 mb-1">
+                    SSL Mode
+                  </label>
+                  <select
+                    value={dbSslMode}
+                    onChange={(e) => setDbSslMode(e.target.value as typeof dbSslMode)}
+                    className="w-full h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs"
+                  >
+                    <option value="require">require (Recommended)</option>
+                    <option value="verify-full">verify-full (Strict CA)</option>
+                    <option value="prefer">prefer</option>
+                    <option value="disable">disable (Private VPC only)</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* Row 2: Dynamic Provider-Specific Connection Fields */}
+            {activeDbMeta.inputMode === "cloudflare_d1" && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <input required value={dbAccountId} onChange={(e) => setDbAccountId(e.target.value)} placeholder="Cloudflare Account ID" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input required value={dbDatabaseId} onChange={(e) => setDbDatabaseId(e.target.value)} placeholder="Cloudflare D1 Database UUID" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input required type="password" value={dbApiToken} onChange={(e) => setDbApiToken(e.target.value)} placeholder="Cloudflare D1 API Token" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+              </div>
+            )}
+
+            {activeDbMeta.inputMode === "supabase" && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <input value={dbProjectUrl} onChange={(e) => setDbProjectUrl(e.target.value)} placeholder="Project URL (https://<ref>.supabase.co)" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input type="password" value={dbApiToken} onChange={(e) => setDbApiToken(e.target.value)} placeholder="Service Role Key / Anon Key (eyJ...)" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input value={dbConnectionUri} onChange={(e) => setDbConnectionUri(e.target.value)} placeholder={activeDbMeta.uriPlaceholder} className="md:col-span-2 h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+              </div>
+            )}
+
+            {activeDbMeta.inputMode === "uri_only" && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <input required value={dbConnectionUri} onChange={(e) => setDbConnectionUri(e.target.value)} placeholder={activeDbMeta.uriPlaceholder} className="md:col-span-2 h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input value={dbEndpointUrl} onChange={(e) => setDbEndpointUrl(e.target.value)} placeholder="Optional HTTPS SQL Proxy URL" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+              </div>
+            )}
+
+            {activeDbMeta.inputMode === "host_port_creds" && (
+              <div className="grid grid-cols-1 md:grid-cols-6 gap-2.5">
+                <input required value={dbHost} onChange={(e) => setDbHost(e.target.value)} placeholder={activeDbMeta.hostPlaceholder} className="md:col-span-2 h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input required type="number" value={dbPort} onChange={(e) => setDbPort(e.target.value)} placeholder="Port (5432)" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input required value={dbName} onChange={(e) => setDbName(e.target.value)} placeholder="Database Name" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input required value={dbUser} onChange={(e) => setDbUser(e.target.value)} placeholder="Username" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input required type="password" value={dbPass} onChange={(e) => setDbPass(e.target.value)} placeholder="Password" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+              </div>
+            )}
+
+            {activeDbMeta.inputMode === "turso" && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <input required value={dbEndpointUrl} onChange={(e) => setDbEndpointUrl(e.target.value)} placeholder="Database URL (https://<db>-<org>.turso.io or libsql://...)" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input required type="password" value={dbApiToken} onChange={(e) => setDbApiToken(e.target.value)} placeholder="Turso Auth Token" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+              </div>
+            )}
+
+            {activeDbMeta.inputMode === "custom" && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <input value={dbEndpointUrl} onChange={(e) => setDbEndpointUrl(e.target.value)} placeholder="HTTPS SQL Bridge URL (https://...)" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input value={dbConnectionUri} onChange={(e) => setDbConnectionUri(e.target.value)} placeholder="OR postgresql://user:pass@host:5432/db" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+                <input type="password" value={dbApiToken} onChange={(e) => setDbApiToken(e.target.value)} placeholder="Bearer Token / Secret" className="h-9 rounded-lg border border-purple-200 bg-white px-2.5 text-xs font-mono" />
+              </div>
+            )}
           </div>
         )}
 
@@ -562,11 +753,22 @@ export default function SaaSPlatformAdminPage() {
 
       {/* Provider Staff Management */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-        <div>
-          <h2 className="font-bold text-[15px] text-[#071F45]">Provider Admin Portal Staff</h2>
-          <p className="text-xs text-slate-500">Create and manage SaaS Platform Admin, Project Manager, Support &amp; Maintenance, and Device Management accounts.</p>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-bold text-[15px] text-[#071F45]">Provider Admin Portal Staff</h2>
+            <p className="text-xs text-slate-500">Create and manage SaaS Platform Admin, Project Manager, Support &amp; Maintenance, and Device Management accounts.</p>
+          </div>
+          {editingStaffId && (
+            <button
+              type="button"
+              onClick={cancelEditStaff}
+              className="text-xs font-semibold text-slate-500 hover:text-[#071F45]"
+            >
+              Cancel Edit
+            </button>
+          )}
         </div>
-        <form onSubmit={createProviderStaff} className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
+        <form onSubmit={saveProviderStaff} className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
           <input required value={prvName} onChange={(e) => setPrvName(e.target.value)} placeholder="Staff Name" className="h-9 rounded-lg border border-slate-200 px-3 text-xs" />
           <input required type="email" value={prvEmail} onChange={(e) => setPrvEmail(e.target.value)} placeholder="Staff Email" className="h-9 rounded-lg border border-slate-200 px-3 text-xs" />
           <select value={prvRole} onChange={(e) => setPrvRole(e.target.value as typeof prvRole)} className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs">
@@ -575,24 +777,49 @@ export default function SaaSPlatformAdminPage() {
             <option value="device_manager">Device Management</option>
             <option value="platform_admin">SaaS Platform Admin</option>
           </select>
-          <input required minLength={8} value={prvPass} onChange={(e) => setPrvPass(e.target.value)} placeholder="Password" className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-mono" />
-          <button type="submit" className="h-9 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-xs font-semibold">Add Staff</button>
+          <input
+            required={!editingStaffId}
+            minLength={prvPass.length > 0 ? 8 : undefined}
+            value={prvPass}
+            onChange={(e) => setPrvPass(e.target.value)}
+            placeholder={editingStaffId ? "New Password (optional)" : "Password"}
+            className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-mono"
+          />
+          <button type="submit" className="h-9 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-xs font-semibold">
+            {editingStaffId ? "Update Staff" : "Add Staff"}
+          </button>
         </form>
         <div className="divide-y divide-slate-100 text-xs">
           {providerStaff.map((st) => (
-            <div key={st.id} className="py-2 flex justify-between items-center">
+            <div key={st.id} className="py-2 flex flex-wrap justify-between items-center gap-2">
               <div>
                 <span className="font-mono font-bold text-[#057B95] mr-2">{st.staff_code}</span>
                 <span className="font-semibold text-[#071F45]">{st.full_name}</span>
                 <span className="text-slate-500 ml-2">({st.email} · {st.role.replace("_", " ")})</span>
               </div>
-              <button
-                type="button"
-                onClick={() => toggleProviderStaff(st.id)}
-                className={`px-2.5 py-1 rounded text-[11px] font-semibold ${st.is_active ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}
-              >
-                {st.is_active ? "Active" : "Inactive"}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggleProviderStaff(st.id)}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold ${st.is_active ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}
+                >
+                  {st.is_active ? "Active" : "Inactive"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startEditStaff(st)}
+                  className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-[#071F45]"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteProviderStaff(st)}
+                  className="px-2.5 py-1 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700"
+                >
+                  Delete
+                </button>
+              </div>
             </div>
           ))}
         </div>
