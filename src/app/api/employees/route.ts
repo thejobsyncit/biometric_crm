@@ -5,6 +5,7 @@ import type { EmployeeRecord, UserRole } from "@/lib/crm-types";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
 import { mirrorTenantRecordToCompanyDb } from "@/lib/db/company-sync";
 import { checkEmployeeCapacity, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
+import { generateRoleEmployeeCode } from "@/lib/auth/employee-code";
 import {
   computeCtcBreakdown,
   createDefaultStructure,
@@ -84,8 +85,11 @@ export async function GET() {
   const auth = await requireCustomerAuth(["hr_admin", "super_admin"]);
   if ("error" in auth) return auth.error;
   const employees = await listTenantEmployees(auth.session.tenantId);
-  const prefix = auth.session.tenantCode.slice(0, 3).toUpperCase() || "EMP";
-  const nextAutoCode = computeTenantNextCode(employees, prefix);
+  const nextAutoCode = await generateRoleEmployeeCode(
+    "employee",
+    auth.session.tenantId,
+    auth.session.tenantCode
+  );
   return NextResponse.json({ employees, nextAutoCode });
 }
 
@@ -140,14 +144,10 @@ export async function POST(request: Request) {
   }
 
   const tempPassword = (body.tempPassword ?? "").trim() || "Welcome@123";
-  const existingCodes = await d1All<{ employee_code: string }>(
-    `SELECT employee_code FROM employees WHERE tenant_id = ?`,
-    [session.tenantId]
-  );
-  const prefix = session.tenantCode.slice(0, 3).toUpperCase() || "EMP";
-  const nextAutoCode = computeTenantNextCode(
-    existingCodes.map((r) => ({ employeeCode: r.employee_code })),
-    prefix
+  const nextAutoCode = await generateRoleEmployeeCode(
+    requestedRole,
+    session.tenantId,
+    session.tenantCode
   );
   const employeeCode = (body.employeeCode ?? "").trim().toUpperCase() || nextAutoCode;
 

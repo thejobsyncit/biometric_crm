@@ -4,6 +4,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
 import { mirrorTenantRecordToCompanyDb } from "@/lib/db/company-sync";
 import { checkEmployeeCapacity, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
+import { generateRoleEmployeeCode } from "@/lib/auth/employee-code";
 import { getIstDateString } from "@/lib/time/ist";
 import {
   computeCtcBreakdown,
@@ -221,23 +222,9 @@ export async function POST(request: Request) {
         )
       : null;
 
-    const existingRows = await d1All<{ employee_code: string }>(
-      `SELECT employee_code FROM employees WHERE tenant_id = ?`,
-      [session.tenantId]
-    );
-    const tenantNum = session.tenantCode.replace(/\D/g, "").padStart(4, "0").slice(-4);
-    const tenantPrefix = `C${tenantNum}`;
-    let maxSeq = 1;
-    for (const r of existingRows) {
-      const m = new RegExp(`^${tenantPrefix}-(\\d+)$`, "i").exec(r.employee_code.trim());
-      if (m) {
-        const n = Number.parseInt(m[1], 10);
-        if (n > maxSeq) maxSeq = n;
-      }
-    }
     const employeeCode =
       String(body.employeeCode ?? "").trim().toUpperCase() ||
-      `${tenantPrefix}-${String(maxSeq + 1).padStart(4, "0")}`;
+      (await generateRoleEmployeeCode(role, session.tenantId, session.tenantCode));
 
     const dup = await d1First<{ employee_code: string; email: string }>(
       `SELECT employee_code, email FROM employees WHERE LOWER(employee_code) = LOWER(?) OR (tenant_id = ? AND LOWER(email) = LOWER(?)) LIMIT 1`,
