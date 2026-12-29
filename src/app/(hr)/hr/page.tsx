@@ -139,6 +139,8 @@ export default function HrCommandCenterPage() {
 
   // Enrollment form
   const [enrollEmpId, setEnrollEmpId] = useState("");
+  const [enrollEmpSearch, setEnrollEmpSearch] = useState("");
+  const [enrollDropdownOpen, setEnrollDropdownOpen] = useState(false);
   const [enrollDeviceId, setEnrollDeviceId] = useState("");
   const [enrollBadgeId, setEnrollBadgeId] = useState("");
   const [enrollMode, setEnrollMode] = useState<"fingerprint" | "face" | "rfid">("fingerprint");
@@ -568,11 +570,108 @@ export default function HrCommandCenterPage() {
           <form onSubmit={initiateEnrollment} className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
             <h2 className="font-bold text-[15px]">Initiate Biometric Enrollment &amp; Device Mapping</h2>
             <p className="text-xs text-[#64748B]">Maps an employee to a company-assigned authorized biometric terminal without storing raw templates centrally.</p>
-            <select value={enrollEmpId} onChange={(e) => setEnrollEmpId(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
-              {data.employees.map((e) => (
-                <option key={e.id} value={e.id}>{e.employee_code} — {e.full_name}</option>
-              ))}
-            </select>
+
+            {/* Quick recommendations for new / unassigned employees */}
+            {data.employees.some((e) => e.is_active === 1 && !e.device_user_id) && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 space-y-1.5">
+                <p className="text-[11px] font-bold text-emerald-800">
+                  Recommended New Employees (No Biometric ID Yet)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {data.employees
+                    .filter((e) => e.is_active === 1 && !e.device_user_id)
+                    .slice(0, 6)
+                    .map((emp) => (
+                      <button
+                        key={emp.id}
+                        type="button"
+                        onClick={() => {
+                          setEnrollEmpId(emp.id);
+                          setEnrollEmpSearch(`${emp.employee_code} — ${emp.full_name}`);
+                          setEnrollDropdownOpen(false);
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                          enrollEmpId === emp.id
+                            ? "bg-[#057B95] text-white border-[#057B95]"
+                            : "bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-100"
+                        }`}
+                      >
+                        + {emp.employee_code} · {emp.full_name}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            {/* Searchable Employee Dropdown */}
+            <div className="relative">
+              <input
+                type="search"
+                value={enrollEmpSearch}
+                onFocus={() => setEnrollDropdownOpen(true)}
+                onChange={(e) => {
+                  setEnrollEmpSearch(e.target.value);
+                  setEnrollDropdownOpen(true);
+                }}
+                placeholder={
+                  (() => {
+                    const sel = data.employees.find((x) => x.id === enrollEmpId);
+                    return sel
+                      ? `Selected: ${sel.employee_code} — ${sel.full_name} (type to search...)`
+                      : "Search employee by name, ID, or department...";
+                  })()
+                }
+                className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]"
+              />
+              {enrollDropdownOpen && (
+                <div className="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white shadow-lg divide-y divide-[#F1F5F9]">
+                  {data.employees
+                    .filter((e) => {
+                      if (e.is_active !== 1) return false;
+                      const q = enrollEmpSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        e.full_name.toLowerCase().includes(q) ||
+                        e.employee_code.toLowerCase().includes(q) ||
+                        (e.department ?? "").toLowerCase().includes(q)
+                      );
+                    })
+                    .sort((a, b) => Number(Boolean(a.device_user_id)) - Number(Boolean(b.device_user_id)))
+                    .map((emp) => (
+                      <button
+                        key={emp.id}
+                        type="button"
+                        onClick={() => {
+                          setEnrollEmpId(emp.id);
+                          setEnrollEmpSearch(`${emp.employee_code} — ${emp.full_name}`);
+                          setEnrollDropdownOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between hover:bg-sky-50 ${
+                          enrollEmpId === emp.id ? "bg-sky-50 font-semibold" : ""
+                        }`}
+                      >
+                        <span>
+                          <span className="font-mono font-bold text-[#071F45]">{emp.employee_code}</span>
+                          {" — "}
+                          <span>{emp.full_name}</span>
+                          {emp.department && (
+                            <span className="text-[#64748B]"> · {emp.department}</span>
+                          )}
+                        </span>
+                        {!emp.device_user_id ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
+                            New · Unassigned
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[10px] text-[#64748B]">
+                            #{emp.device_user_id}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
             <select value={enrollDeviceId} onChange={(e) => setEnrollDeviceId(e.target.value)} className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]">
               {data.devices.map((d) => (
                 <option key={d.id} value={d.id}>{d.device_name} ({d.serial_number})</option>

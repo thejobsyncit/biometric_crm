@@ -1,7 +1,10 @@
 'use client';
 
+import Link from 'next/link';
 import React, { useEffect, useState } from 'react';
+import { EmployeeDetailModal, type EmployeeCardDetails } from '@/components/ui/EmployeeDetailModal';
 import { EmployeeRecord, getNextEmployeeCode, INITIAL_EMPLOYEES, UserRole } from '@/lib/crm-types';
+import { getIstDateString } from '@/lib/time/ist';
 
 export default function HrEmployeesProvisioningPage() {
   const [employees, setEmployees] = useState<EmployeeRecord[]>(INITIAL_EMPLOYEES);
@@ -9,13 +12,18 @@ export default function HrEmployeesProvisioningPage() {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [department, setDepartment] = useState('Production Line A');
-  const [role, setRole] = useState<UserRole>('employee');
+  const [role, setRole] = useState<UserRole | 'intern'>('employee');
   const [payType, setPayType] = useState<'full_time' | 'intern'>('full_time');
   const [monthlySalary, setMonthlySalary] = useState('25000');
   const [deviceUserId, setDeviceUserId] = useState('');
   const [tempPassword, setTempPassword] = useState('Welcome@123');
   const [createdNotice, setCreatedNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedEmp, setSelectedEmp] = useState<EmployeeCardDetails | null>(null);
+  const [exitingEmp, setExitingEmp] = useState<EmployeeRecord | null>(null);
+  const [exitReason, setExitReason] = useState('Resigned');
+  const [exitDate, setExitDate] = useState(getIstDateString());
+  const [exitRemarks, setExitRemarks] = useState('');
 
   useEffect(() => {
     fetch('/api/employees')
@@ -75,17 +83,30 @@ export default function HrEmployeesProvisioningPage() {
     setTempPassword('Welcome@123');
   };
 
-  const toggleActiveStatus = async (id: string) => {
+  const submitExit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!exitingEmp) return;
     const res = await fetch('/api/employees', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({
+        id: exitingEmp.id,
+        exitReason,
+        exitedOn: exitDate,
+        exitRemarks,
+      }),
     });
     const data = await res.json();
     if (res.ok && Array.isArray(data.employees)) {
       setEmployees(data.employees);
+      setCreatedNotice(`${exitingEmp.fullName} (${exitingEmp.employeeCode}) marked as exited and moved to Exited Employees.`);
+      setExitingEmp(null);
+      setExitRemarks('');
     }
   };
+
+  const activeEmployees = employees.filter((e) => e.isActive);
+  const exitedCount = employees.length - activeEmployees.length;
 
   const inputClass =
     'w-full h-11 px-3.5 rounded-lg bg-[#F3F4F6] border border-transparent text-[14px] font-medium text-[#1E293B] placeholder:text-[#64748B] focus:bg-white focus:border-[#057B95] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#057B95]/20 transition-colors';
@@ -181,10 +202,18 @@ export default function HrEmployeesProvisioningPage() {
             </label>
             <select
               value={role}
-              onChange={(e) => setRole(e.target.value as UserRole)}
+              onChange={(e) => {
+                const next = e.target.value as UserRole | 'intern';
+                setRole(next);
+                if (next === 'intern') {
+                  setPayType('intern');
+                  setMonthlySalary('7000');
+                }
+              }}
               className={inputClass}
             >
               <option value="employee">Employee</option>
+              <option value="intern">Intern</option>
               <option value="manager">Manager / Shift Supervisor</option>
               <option value="hr_admin">HR Admin</option>
             </select>
@@ -276,16 +305,27 @@ export default function HrEmployeesProvisioningPage() {
 
       {/* Employee Directory */}
       <div className="bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-xs">
-        <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
-          <h3
-            className="text-[15px] font-bold text-[#071F45]"
-            style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
-          >
-            Issued Employee Directory
-          </h3>
-          <span className="text-[12px] font-semibold text-[#64748B] tabular-nums">
-            {employees.length} total
-          </span>
+        <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3
+              className="text-[15px] font-bold text-[#071F45]"
+              style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
+            >
+              Active Employee Directory
+            </h3>
+            <p className="text-[11px] text-[#64748B]">Click any employee name to view full details card.</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-[12px] font-semibold text-[#64748B] tabular-nums">
+              {activeEmployees.length} active
+            </span>
+            <Link
+              href="/hr/exits"
+              className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-[12px] font-semibold text-[#071F45]"
+            >
+              Exited Employees ({exitedCount}) →
+            </Link>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-[13px] text-left">
@@ -301,13 +341,19 @@ export default function HrEmployeesProvisioningPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0]">
-              {employees.map((emp) => (
+              {activeEmployees.map((emp) => (
                 <tr key={emp.id} className="hover:bg-[#F8FAFC]/60 transition-colors">
                   <td className="px-5 py-3.5 font-mono font-bold text-[#071F45] tabular-nums">
                     {emp.employeeCode}
                   </td>
                   <td className="px-5 py-3.5">
-                    <p className="font-semibold text-[#1E293B]">{emp.fullName}</p>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEmp(emp as unknown as EmployeeCardDetails)}
+                      className="font-semibold text-[#057B95] hover:underline text-left"
+                    >
+                      {emp.fullName}
+                    </button>
                     <p className="text-[12px] text-[#64748B]">{emp.email}</p>
                   </td>
                   <td className="px-5 py-3.5">
@@ -338,14 +384,24 @@ export default function HrEmployeesProvisioningPage() {
                     </span>
                   </td>
                   <td className="px-5 py-3.5 text-right">
-                    <button
-                      onClick={() => toggleActiveStatus(emp.id)}
-                      className={`text-[12px] font-semibold hover:underline ${
-                        emp.isActive ? 'text-rose-600' : 'text-[#057B95]'
-                      }`}
-                    >
-                      {emp.isActive ? 'Deactivate' : 'Reactivate'}
-                    </button>
+                    {emp.role === 'super_admin' ? (
+                      <span className="text-[11px] font-semibold text-[#64748B] bg-slate-100 px-2.5 py-1 rounded-full">
+                        Protected
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExitingEmp(emp);
+                          setExitReason('Resigned');
+                          setExitDate(getIstDateString());
+                          setExitRemarks('');
+                        }}
+                        className="text-[12px] font-semibold text-rose-600 hover:underline"
+                      >
+                        Exit / Terminate
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -353,6 +409,79 @@ export default function HrEmployeesProvisioningPage() {
           </table>
         </div>
       </div>
+
+      {selectedEmp && (
+        <EmployeeDetailModal employee={selectedEmp} onClose={() => setSelectedEmp(null)} />
+      )}
+
+      {exitingEmp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={submitExit}
+            className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2">
+              <h3 className="font-bold text-base text-[#071F45]">
+                Exit / Terminate — {exitingEmp.fullName} ({exitingEmp.employeeCode})
+              </h3>
+              <button type="button" onClick={() => setExitingEmp(null)} className="text-xs text-[#64748B]">
+                ✕
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-[#334155] mb-1">Exit Type</label>
+                <select
+                  value={exitReason}
+                  onChange={(e) => setExitReason(e.target.value)}
+                  className="w-full h-9 rounded-lg border border-[#E2E8F0] px-2.5"
+                >
+                  <option value="Resigned">Resigned</option>
+                  <option value="Terminated">Terminated</option>
+                  <option value="Absconded">Absconded</option>
+                  <option value="Contract Ended">Contract / Internship Ended</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-[#334155] mb-1">Exit Date</label>
+                <input
+                  type="date"
+                  value={exitDate}
+                  onChange={(e) => setExitDate(e.target.value)}
+                  required
+                  className="w-full h-9 rounded-lg border border-[#E2E8F0] px-2.5"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#334155] mb-1">Exit Remarks *</label>
+                <textarea
+                  value={exitRemarks}
+                  onChange={(e) => setExitRemarks(e.target.value)}
+                  placeholder="Reason, handover status, asset clearance, F&F notes..."
+                  required
+                  rows={3}
+                  className="w-full rounded-lg border border-[#E2E8F0] p-2.5"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setExitingEmp(null)}
+                className="px-4 h-9 rounded-lg border border-[#E2E8F0] text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 h-9 rounded-lg bg-rose-600 text-white text-xs font-semibold"
+              >
+                Confirm Exit &amp; Archive
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

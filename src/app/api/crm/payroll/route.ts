@@ -428,7 +428,7 @@ export async function POST(request: Request) {
   const calendarDays = getCalendarDaysInMonth(monthKey);
   const todayStr = getIstDateString();
 
-  const [staffRows, holidayRows] = await Promise.all([
+  const [staffRows, holidayRows, policyRow] = await Promise.all([
     d1All<ProfileRow>(
       `SELECT e.id AS employee_id, e.employee_code, e.full_name, e.department, e.designation,
               e.role, e.joined_on, e.is_attendance_exempt,
@@ -447,6 +447,18 @@ export async function POST(request: Request) {
     d1All<{ holiday_date: string }>(
       `SELECT holiday_date FROM company_holidays WHERE tenant_id = ? AND holiday_date LIKE ?`,
       [session.tenantId, `${monthKey}%`]
+    ),
+    d1First<{
+      paid_sundays_rule: string | null;
+      enable_pf: number | null;
+      enable_esi: number | null;
+      employee_lwf: number | null;
+      employer_lwf: number | null;
+      professional_tax: number | null;
+    }>(
+      `SELECT paid_sundays_rule, enable_pf, enable_esi, employee_lwf, employer_lwf, professional_tax
+       FROM company_payroll_policies WHERE tenant_id = ? LIMIT 1`,
+      [session.tenantId]
     ),
   ]);
 
@@ -474,6 +486,13 @@ export async function POST(request: Request) {
 
   for (const emp of staffRows) {
     const structure = rowToStructure(emp);
+    if (!emp.profile_exists && policyRow && structure.payType !== "intern") {
+      if (policyRow.enable_pf !== null) structure.enablePf = Boolean(policyRow.enable_pf);
+      if (policyRow.enable_esi !== null) structure.enableEsi = Boolean(policyRow.enable_esi);
+      if (policyRow.employee_lwf !== null) structure.employeeLwf = Number(policyRow.employee_lwf);
+      if (policyRow.employer_lwf !== null) structure.employerLwf = Number(policyRow.employer_lwf);
+      if (policyRow.professional_tax !== null) structure.professionalTax = Number(policyRow.professional_tax);
+    }
     const isExempt = Boolean(emp.is_attendance_exempt) || emp.role === "super_admin";
 
     const [attRows, approvedLeaves] = await Promise.all([
@@ -527,6 +546,15 @@ export async function POST(request: Request) {
     ).length;
     const halfDays = attRows.filter((a) => a.status === "half_day").length;
     const explicitAbsentDays = attRows.filter((a) => a.status === "absent").length;
+    const earliestAttDate = attRows.reduce<string | null>(
+      (min, a) => (!min || a.shift_date < min ? a.shift_date : min),
+      null
+    );
+    const effectiveJoinedOn =
+      earliestAttDate && (!emp.joined_on || earliestAttDate < emp.joined_on)
+        ? earliestAttDate
+        : emp.joined_on;
+
     const missedWorkingDays = prorataEnabled
       ? countMissedWorkingDays(
           monthKey,
@@ -534,12 +562,26 @@ export async function POST(request: Request) {
           approvedLeaveDates,
           holidayDates,
           todayStr,
-          emp.joined_on,
+          effectiveJoinedOn,
           isExempt
         )
       : 0;
     const totalAbsentDays = explicitAbsentDays + unpaidLeaveDays + missedWorkingDays;
-    const paidSundays = countEligiblePaidSundays(monthKey, dailyPoints, todayStr, emp.joined_on);
+
+    // For Interns or companies with 'always' paid Sundays: Sundays are never deducted
+    let paidSundays = 0;
+    if (structure.payType === "intern" || policyRow?.paid_sundays_rule === "always") {
+      const [yStr, mStr] = monthKey.split("-");
+      const yNum = Number(yStr);
+      const mNum = Number(mStr);
+      for (let d = 1; d <= calendarDays; d++) {
+        if (new Date(Date.UTC(yNum, mNum - 1, d)).getUTCDay() === 0) {
+          paidSundays += 1;
+        }
+      }
+    } else {
+      paidSundays = countEligiblePaidSundays(monthKey, dailyPoints, todayStr, effectiveJoinedOn);
+    }
 
     const autoLateMins = isExempt
       ? 0

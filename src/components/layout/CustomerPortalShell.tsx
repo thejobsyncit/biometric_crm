@@ -26,6 +26,7 @@ const ROLE_LINKS: Record<CustomerSession["role"], NavLink[]> = {
   hr_admin: [
     { href: "/hr", label: "HR Command Center" },
     { href: "/hr/employees", label: "Employees & Devices" },
+    { href: "/hr/exits", label: "Exited Employees" },
     { href: "/hr/policies", label: "Shifts & Policies" },
     { href: "/hr/payroll", label: "Payroll & Payslips" },
     { href: "/hr/my-attendance", label: "My Attendance & Leaves" },

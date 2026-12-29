@@ -29,6 +29,10 @@ interface D1EmployeeRow {
   is_active: number;
   must_change_password: number;
   created_by_code: string | null;
+  joined_on: string | null;
+  exited_on: string | null;
+  exit_reason: string | null;
+  exit_remarks: string | null;
 }
 
 async function listTenantEmployees(tenantId: string): Promise<EmployeeRecord[]> {
@@ -40,7 +44,8 @@ async function listTenantEmployees(tenantId: string): Promise<EmployeeRecord[]> 
         WHERE m.employee_id = e.id AND m.tenant_id = e.tenant_id AND m.effective_to IS NULL
         ORDER BY m.created_at DESC LIMIT 1) AS device_user_id,
        e.is_active, e.must_change_password,
-       c.employee_code AS created_by_code
+       c.employee_code AS created_by_code,
+       e.joined_on, e.exited_on, e.exit_reason, e.exit_remarks
      FROM employees e
      LEFT JOIN shifts s ON s.id = e.shift_id
      LEFT JOIN employees c ON c.id = e.created_by
@@ -55,12 +60,17 @@ async function listTenantEmployees(tenantId: string): Promise<EmployeeRecord[]> 
     fullName: r.full_name,
     email: r.email,
     department: r.department ?? "Operations",
+    designation: r.designation ?? null,
     role: r.role,
     shiftName: r.shift_name ?? "General Shift (09:00 - 18:00)",
     deviceUserId: r.device_user_id ?? null,
     isActive: Boolean(r.is_active),
     mustChangePassword: Boolean(r.must_change_password),
     createdBy: r.created_by_code ?? "SYSTEM_BOOTSTRAP",
+    joinedOn: r.joined_on ?? null,
+    exitedOn: r.exited_on ?? null,
+    exitReason: r.exit_reason ?? null,
+    exitRemarks: r.exit_remarks ?? null,
   }));
 }
 
@@ -105,7 +115,7 @@ export async function POST(request: Request) {
     department?: string;
     departmentId?: string;
     designation?: string;
-    role?: UserRole;
+    role?: UserRole | "intern";
     payType?: "full_time" | "intern";
     monthlySalary?: number;
     deviceUserId?: string | null;
@@ -124,8 +134,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Full name and work email are required." }, { status: 400 });
   }
 
-  // HR cannot elevate to super_admin
-  const requestedRole: UserRole = body.role ?? "employee";
+  // HR cannot elevate to super_admin; map 'intern' role to 'employee' access + intern payType
+  const isInternRole = String(body.role ?? "") === "intern";
+  const requestedRole: UserRole = (isInternRole ? "employee" : (body.role ?? "employee")) as UserRole;
   if (session.role === "hr_admin" && requestedRole === "super_admin") {
     return NextResponse.json(
       { error: "Forbidden: HR Admin cannot create Company Super Admin accounts." },
@@ -196,10 +207,11 @@ export async function POST(request: Request) {
   );
 
   // Automatic The JobSync Payroll Enrollment (Intern ₹7,000 vs Full-Time ₹25,000 CTC)
+  const effectivePayType = isInternRole || body.payType === "intern" ? "intern" : "full_time";
   const effectiveDesignation =
-    body.payType === "intern" && !body.designation?.trim() ? "Intern" : designation;
+    effectivePayType === "intern" && !body.designation?.trim() ? "Intern" : designation;
   const defStruct = createDefaultStructure(requestedRole, effectiveDesignation);
-  if (body.payType === "intern") {
+  if (effectivePayType === "intern") {
     defStruct.payType = "intern";
     defStruct.monthlyStipend = Math.max(0, Number(body.monthlySalary ?? 7000));
     defStruct.enablePf = false;
@@ -318,7 +330,12 @@ export async function PATCH(request: Request) {
   if ("error" in auth) return auth.error;
   const { session } = auth;
 
-  let body: { id?: string };
+  let body: {
+    id?: string;
+    exitReason?: string;
+    exitRemarks?: string;
+    exitedOn?: string;
+  };
   try {
     body = await request.json();
   } catch {
@@ -329,21 +346,52 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Employee id is required." }, { status: 400 });
   }
 
-  const target = await d1First<{ id: string; is_active: number }>(
-    `SELECT id, is_active FROM employees WHERE id = ? AND tenant_id = ?`,
+  const target = await d1First<{ id: string; is_active: number; role: string }>(
+    `SELECT id, is_active, role FROM employees WHERE id = ? AND tenant_id = ?`,
     [body.id, session.tenantId]
   );
   if (!target) {
     return NextResponse.json({ error: "Employee not found in your company." }, { status: 404 });
   }
 
-  await d1Run(
-    `UPDATE employees
-     SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-     WHERE id = ? AND tenant_id = ?`,
-    [body.id, session.tenantId]
-  );
+  if (target.role === "super_admin" && session.role !== "super_admin") {
+    return NextResponse.json(
+      { error: "Forbidden: HR Admin cannot exit or deactivate a Company Super Admin." },
+      { status: 403 }
+    );
+  }
+
+  if (target.id === session.id) {
+    return NextResponse.json(
+      { error: "You cannot exit or deactivate your own account." },
+      { status: 400 }
+    );
+  }
+
+  if (target.is_active === 1) {
+    const exitReason = (body.exitReason ?? "Resigned").trim();
+    const exitRemarks = (body.exitRemarks ?? "").trim() || null;
+    const exitedOn = (body.exitedOn ?? "").trim() || new Date().toISOString().slice(0, 10);
+    await d1Run(
+      `UPDATE employees
+       SET is_active = 0,
+           exited_on = ?,
+           exit_reason = ?,
+           exit_remarks = ?,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ? AND tenant_id = ?`,
+      [exitedOn, exitReason, exitRemarks, body.id, session.tenantId]
+    );
+  } else {
+    await d1Run(
+      `UPDATE employees
+       SET is_active = 1,
+           exited_on = NULL,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ? AND tenant_id = ?`,
+      [body.id, session.tenantId]
+    );
+  }
 
   await logAudit({
     tenantId: session.tenantId,
@@ -352,6 +400,9 @@ export async function PATCH(request: Request) {
     action: target.is_active ? "DEACTIVATE_EMPLOYEE" : "ACTIVATE_EMPLOYEE",
     entityType: "employee",
     entityId: body.id,
+    newValues: target.is_active
+      ? { exitReason: body.exitReason ?? "Resigned", exitRemarks: body.exitRemarks ?? null }
+      : undefined,
   });
 
   await syncEmployeeUsageEvent({

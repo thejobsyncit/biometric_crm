@@ -293,8 +293,24 @@ export function SalaryCalculationModal({
             </p>
           </div>
           <div className="divide-y divide-[#F1F5F9] border border-[#E2E8F0] rounded-lg">
-            <Row label="Full-Day Absent LOP" calc={`${isProRata ? 0 : (payslip.absent_days ?? 0)}d × ${inr(dailyRate)}/day`} amt={`-${inr(fullDayLopAmt)}`} />
-            <Row label="Half-Day LOP" calc={`${isProRata ? 0 : (payslip.half_days ?? 0)} × ${inr(halfRate)}/half-day`} amt={`-${inr(halfDayLopAmt)}`} />
+            <Row
+              label="Full-Day Absent LOP"
+              calc={
+                isProRata
+                  ? `${payslip.absent_days ?? 0}d excluded in Pro-Rata`
+                  : `${payslip.absent_days ?? 0}d × ${inr(dailyRate)}/day`
+              }
+              amt={`-${inr(fullDayLopAmt)}`}
+            />
+            <Row
+              label="Half-Day LOP"
+              calc={
+                isProRata
+                  ? `${payslip.half_days ?? 0} × 0.5d excluded in Pro-Rata`
+                  : `${payslip.half_days ?? 0} × ${inr(halfRate)}/half-day`
+              }
+              amt={`-${inr(halfDayLopAmt)}`}
+            />
             <Row label="Hourly LOP" calc={`0h × ${inr(hourlyRate)}/hr`} amt="-₹0.00" />
             <Row label="Late & Extra Break Excess" calc={`${payslip.chargeable_late_mins ?? 0}m chargeable × ${inr(perMinRate)}/min`} amt={`-${inr(payslip.late_deduction)}`} />
             <Row label="Employee PF (Provident Fund)" calc={isIntern ? "N/A for Intern" : "Statutory Comp B"} amt={`-${inr(payslip.employee_pf)}`} />

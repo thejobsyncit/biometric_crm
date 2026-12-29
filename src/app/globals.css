@@ -59,3 +59,24 @@ body {
     cursor: pointer;
   }
 }
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #printable-payslip,
+  #printable-payslip * {
+    visibility: visible !important;
+  }
+  #printable-payslip {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 16px !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+  }
+}
