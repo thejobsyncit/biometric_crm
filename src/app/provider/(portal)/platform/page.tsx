@@ -101,6 +101,8 @@ export default function SaaSPlatformAdminPage() {
   const [dbSslMode, setDbSslMode] = useState<"require" | "verify-full" | "prefer" | "disable">("require");
   const [dbEndpointUrl, setDbEndpointUrl] = useState("");
   const [dbApiToken, setDbApiToken] = useState("");
+  const [registering, setRegistering] = useState(false);
+  const [registerMsg, setRegisterMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const activeDbMeta = getCloudProviderMeta(dbProvider);
 
@@ -205,65 +207,80 @@ export default function SaaSPlatformAdminPage() {
   async function registerCompany(e: React.FormEvent) {
     e.preventDefault();
     setNotice(null);
-    const payload: Record<string, unknown> = {
-      name,
-      industry,
-      contactEmail,
-      adminName: adminName || undefined,
-      adminEmail: contactEmail,
-      adminPassword: adminPassword || "CompanyAdmin@123",
-      subscriptionPlan: plan,
-      maxEmployees,
-      subscriptionValidUntil: validUntil,
-      dbMode,
-    };
+    setRegisterMsg(null);
+    setRegistering(true);
 
-    if (dbMode === "company_owned") {
-      const meta = getCloudProviderMeta(dbProvider);
-      payload.dbCredentials = {
-        engine: meta.engine,
-        cloudProvider: dbProvider,
-        hostLabel:
-          dbHostLabel.trim() ||
-          `${meta.label.split(" ")[0]} · ${dbHost.trim() || name.toLowerCase().replace(/\s+/g, "-")}`,
-        accountId: dbAccountId.trim() || undefined,
-        databaseId: dbDatabaseId.trim() || undefined,
-        projectUrl: dbProjectUrl.trim() || undefined,
-        connectionUri: dbConnectionUri.trim() || undefined,
-        host: dbHost.trim() || undefined,
-        port: dbPort ? Number(dbPort) : meta.defaultPort,
-        databaseName: dbName.trim() || undefined,
-        username: dbUser.trim() || undefined,
-        password: dbPass || undefined,
-        sslMode: dbSslMode,
-        endpointUrl: dbEndpointUrl.trim() || undefined,
-        apiToken: dbApiToken.trim() || undefined,
+    try {
+      const payload: Record<string, unknown> = {
+        name,
+        industry,
+        contactEmail,
+        adminName: adminName || undefined,
+        adminEmail: contactEmail,
+        adminPassword: adminPassword || "CompanyAdmin@123",
+        subscriptionPlan: plan,
+        maxEmployees,
+        subscriptionValidUntil: validUntil,
+        dbMode,
       };
-    }
 
-    const res = await fetch("/api/provider/companies", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const json = (await res.json()) as {
-      tenantCode?: string;
-      dbMode?: string;
-      companyAdmin?: { employeeCode: string; email: string; tempPassword: string };
-      error?: string;
-    };
-    if (res.ok) {
-      setName("");
-      setIndustry("");
-      setContactEmail("");
-      setAdminName("");
-      setDbApiToken("");
-      setNotice(
-        `Registered ${json.tenantCode} (${json.dbMode})! Company Admin Login -> Tenant: ${json.tenantCode} | ID: ${json.companyAdmin?.employeeCode} | Email: ${json.companyAdmin?.email} | Password: ${json.companyAdmin?.tempPassword}`
-      );
-      load();
-    } else {
-      setNotice(json.error ?? "Failed to register company.");
+      if (dbMode === "company_owned") {
+        const meta = getCloudProviderMeta(dbProvider);
+        payload.dbCredentials = {
+          engine: meta.engine,
+          cloudProvider: dbProvider,
+          hostLabel:
+            dbHostLabel.trim() ||
+            `${meta.label.split(" ")[0]} · ${dbHost.trim() || name.toLowerCase().replace(/\s+/g, "-")}`,
+          accountId: dbAccountId.trim() || undefined,
+          databaseId: dbDatabaseId.trim() || undefined,
+          projectUrl: dbProjectUrl.trim() || undefined,
+          connectionUri: dbConnectionUri.trim() || undefined,
+          host: dbHost.trim() || undefined,
+          port: dbPort ? Number(dbPort) : meta.defaultPort,
+          databaseName: dbName.trim() || undefined,
+          username: dbUser.trim() || undefined,
+          password: dbPass || undefined,
+          sslMode: dbSslMode,
+          endpointUrl: dbEndpointUrl.trim() || undefined,
+          apiToken: dbApiToken.trim() || undefined,
+        };
+      }
+
+      const res = await fetch("/api/provider/companies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        tenantCode?: string;
+        dbMode?: string;
+        companyAdmin?: { employeeCode: string; email: string; tempPassword: string };
+        error?: string;
+      };
+      if (res.ok) {
+        const okText = `Registered ${json.tenantCode} (${json.dbMode})! Company Admin Login -> Tenant: ${json.tenantCode} | ID: ${json.companyAdmin?.employeeCode} | Email: ${json.companyAdmin?.email} | Password: ${json.companyAdmin?.tempPassword}`;
+        setName("");
+        setIndustry("");
+        setContactEmail("");
+        setAdminName("");
+        setDbApiToken("");
+        setDbPass("");
+        setDbConnectionUri("");
+        setNotice(okText);
+        setRegisterMsg({ type: "success", text: okText });
+        load();
+      } else {
+        const errText = json.error ?? `Failed to register company (HTTP ${res.status}).`;
+        setNotice(errText);
+        setRegisterMsg({ type: "error", text: errText });
+      }
+    } catch (err) {
+      const errText = err instanceof Error ? err.message : "Network error while validating database connection.";
+      setNotice(errText);
+      setRegisterMsg({ type: "error", text: errText });
+    } finally {
+      setRegistering(false);
     }
   }
 
@@ -720,8 +737,29 @@ export default function SaaSPlatformAdminPage() {
           </div>
         )}
 
-        <button type="submit" className="px-5 h-10 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold">
-          {dbMode === "company_owned" ? "Validate Connection & Register Company" : "Provision SaaS-Managed Tenant & Register"}
+        {registerMsg && (
+          <div
+            role="alert"
+            className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+              registerMsg.type === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-rose-200 bg-rose-50 text-rose-700"
+            }`}
+          >
+            {registerMsg.text}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={registering}
+          className="px-5 h-10 rounded-lg bg-[#057B95] hover:bg-[#04667C] disabled:opacity-60 text-white text-[13px] font-semibold"
+        >
+          {registering
+            ? "Validating Connection & Registering..."
+            : dbMode === "company_owned"
+              ? "Validate Connection & Register Company"
+              : "Provision SaaS-Managed Tenant & Register"}
         </button>
       </form>
 

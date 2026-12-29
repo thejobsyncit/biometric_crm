@@ -139,12 +139,14 @@ export async function validateCompanyDbConnection(
     if (hasRest && creds.projectUrl) {
       try {
         const base = creds.projectUrl.replace(/\/+$/, "");
+        const token = creds.apiToken!.trim();
+        const headers: Record<string, string> = { apikey: token };
+        if (token.startsWith("eyJ")) {
+          headers.Authorization = `Bearer ${token}`;
+        }
         const res = await fetch(`${base}/rest/v1/`, {
           method: "GET",
-          headers: {
-            apikey: creds.apiToken!,
-            Authorization: `Bearer ${creds.apiToken!}`,
-          },
+          headers,
           cache: "no-store",
         });
         if (!res.ok) {
