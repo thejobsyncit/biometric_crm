@@ -8,6 +8,7 @@ import {
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
 import { validateCompanyDbConnection, type DbMode } from "@/lib/db/tenant-router";
 import { computeCompanyUsageMetrics, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
+import { generateRoleEmployeeCode } from "@/lib/auth/employee-code";
 import { getIstDateString } from "@/lib/time/ist";
 
 interface RawCompanyStatsRow {
@@ -271,7 +272,7 @@ export async function POST(request: Request) {
   );
 
   const adminId = `emp-${crypto.randomUUID().slice(0, 8)}`;
-  const adminCode = `${tenantCode.replace("TEN-", "C")}-0001`;
+  const adminCode = await generateRoleEmployeeCode("super_admin", tenantId, tenantCode);
   const passwordHash = await hashPassword(adminPassword);
 
   await d1Run(

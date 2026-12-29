@@ -4,6 +4,7 @@ import { hashPassword } from "@/lib/auth/password";
 import type { EmployeeRecord, UserRole } from "@/lib/crm-types";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
 import { checkEmployeeCapacity, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
+import { generateRoleEmployeeCode } from "@/lib/auth/employee-code";
 import {
   computeCtcBreakdown,
   createDefaultStructure,
@@ -139,14 +140,10 @@ export async function POST(request: Request) {
   }
 
   const tempPassword = (body.tempPassword ?? "").trim() || "Welcome@123";
-  const existingCodes = await d1All<{ employee_code: string }>(
-    `SELECT employee_code FROM employees WHERE tenant_id = ?`,
-    [session.tenantId]
-  );
-  const prefix = session.tenantCode.slice(0, 3).toUpperCase() || "EMP";
-  const nextAutoCode = computeTenantNextCode(
-    existingCodes.map((r) => ({ employeeCode: r.employee_code })),
-    prefix
+  const nextAutoCode = await generateRoleEmployeeCode(
+    requestedRole,
+    session.tenantId,
+    session.tenantCode
   );
   const employeeCode = (body.employeeCode ?? "").trim().toUpperCase() || nextAutoCode;
 
