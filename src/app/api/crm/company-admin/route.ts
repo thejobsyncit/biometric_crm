@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { logAudit, requireCustomerAuth } from "@/lib/auth/guards";
 import { hashPassword } from "@/lib/auth/password";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
+import { mirrorTenantRecordToCompanyDb } from "@/lib/db/company-sync";
 import { checkEmployeeCapacity, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
 import { getIstDateString } from "@/lib/time/ist";
 import {
@@ -151,6 +152,13 @@ export async function POST(request: Request) {
       `INSERT INTO departments (id, tenant_id, name, code, manager_id) VALUES (?, ?, ?, ?, ?)`,
       [id, session.tenantId, name, code, body.managerId ? String(body.managerId) : null]
     );
+    await mirrorTenantRecordToCompanyDb(session.tenantId, "departments", {
+      id,
+      tenant_id: session.tenantId,
+      name,
+      code,
+      manager_id: body.managerId ? String(body.managerId) : null,
+    });
     await logAudit({
       tenantId: session.tenantId,
       actorScope: "customer",
@@ -173,6 +181,12 @@ export async function POST(request: Request) {
       `INSERT INTO designations (id, tenant_id, title, department_id) VALUES (?, ?, ?, ?)`,
       [id, session.tenantId, title, body.departmentId ? String(body.departmentId) : null]
     );
+    await mirrorTenantRecordToCompanyDb(session.tenantId, "designations", {
+      id,
+      tenant_id: session.tenantId,
+      title,
+      department_id: body.departmentId ? String(body.departmentId) : null,
+    });
     return NextResponse.json({ ok: true, id }, { status: 201 });
   }
 
@@ -340,6 +354,25 @@ export async function POST(request: Request) {
       eventType: "employee_created",
       employeeId: id,
       actorId: session.id,
+    });
+
+    // Mirror newly created HR / Manager / Employee into Company-Owned DB (Supabase / Neon / D1 / Turso)
+    await mirrorTenantRecordToCompanyDb(session.tenantId, "employees", {
+      id,
+      tenant_id: session.tenantId,
+      employee_code: employeeCode,
+      full_name: fullName,
+      email,
+      department: dept?.name ?? (role === "hr_admin" ? "Human Resources" : "Operations"),
+      department_id: departmentId,
+      designation,
+      role,
+      shift_start: DEFAULT_SHIFT_START,
+      shift_end: DEFAULT_SHIFT_END,
+      grace_period_mins: DEFAULT_GRACE_MINS,
+      password_hash: hash,
+      must_change_password: 1,
+      is_active: 1,
     });
 
     return NextResponse.json({ ok: true, id, employeeCode, tempPassword: password }, { status: 201 });

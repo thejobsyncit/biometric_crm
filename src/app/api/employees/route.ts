@@ -3,6 +3,7 @@ import { logAudit, requireCustomerAuth } from "@/lib/auth/guards";
 import { hashPassword } from "@/lib/auth/password";
 import type { EmployeeRecord, UserRole } from "@/lib/crm-types";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
+import { mirrorTenantRecordToCompanyDb } from "@/lib/db/company-sync";
 import { checkEmployeeCapacity, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
 import {
   computeCtcBreakdown,
@@ -257,6 +258,26 @@ export async function POST(request: Request) {
     eventType: "employee_created",
     employeeId: id,
     actorId: session.id,
+  });
+
+  // Mirror newly created Employee into Company-Owned DB (Supabase / Neon / D1 / Turso)
+  await mirrorTenantRecordToCompanyDb(session.tenantId, "employees", {
+    id,
+    tenant_id: session.tenantId,
+    employee_code: employeeCode,
+    full_name: fullName,
+    email,
+    department: (body.department ?? "").trim() || "Production & Operations",
+    department_id: body.departmentId || null,
+    designation,
+    role: requestedRole,
+    shift_start: DEFAULT_SHIFT_START,
+    shift_end: DEFAULT_SHIFT_END,
+    grace_period_mins: DEFAULT_GRACE_MINS,
+    is_attendance_exempt: isAttendanceExempt,
+    password_hash: passwordHash,
+    must_change_password: 1,
+    is_active: 1,
   });
 
   if (deviceUserId) {

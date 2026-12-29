@@ -6,6 +6,11 @@ import {
   type CompanyOwnedDbCredentials,
 } from "@/lib/db/crypto-credentials";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
+import { mirrorTenantRecordToCompanyDb } from "@/lib/db/company-sync";
+import {
+  autoProvisionCompanyDatabase,
+  type SchemaProvisionResult,
+} from "@/lib/db/company-schema-bootstrap";
 import { validateCompanyDbConnection, type DbMode } from "@/lib/db/tenant-router";
 import { computeCompanyUsageMetrics, syncEmployeeUsageEvent } from "@/lib/db/usage-sync";
 import { getIstDateString } from "@/lib/time/ist";
@@ -194,11 +199,12 @@ export async function POST(request: Request) {
   const plan = body.subscriptionPlan || "growth";
   const maxEmployees = Math.max(1, Number(body.maxEmployees ?? planDefaults[plan] ?? 200));
 
-  // If Option A: Company-Owned Database, validate connectivity BEFORE creating tenant!
+  // If Option A: Company-Owned Database, validate connectivity & auto-provision all 22 CRM tables!
   let encryptedCreds: string | null = null;
   let hostLabel = "gojobsync-saas-d1-cluster";
   let providerEngine = "cloudflare_d1";
   let healthLatency = 14;
+  let schemaProvisioning: SchemaProvisionResult | null = null;
 
   if (dbMode === "company_owned") {
     if (!body.dbCredentials) {
@@ -214,6 +220,7 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+    schemaProvisioning = await autoProvisionCompanyDatabase(body.dbCredentials);
     encryptedCreds = await encryptDbCredentials(body.dbCredentials);
     hostLabel = body.dbCredentials.hostLabel || "company-owned-db";
     providerEngine = body.dbCredentials.engine;
@@ -282,6 +289,29 @@ export async function POST(request: Request) {
     [adminId, tenantId, adminCode, adminName, adminEmail, passwordHash]
   );
 
+  // Sync initial department & Company Super Admin into Company-Owned DB (Supabase / Neon / D1 / Turso)
+  if (dbMode === "company_owned") {
+    await mirrorTenantRecordToCompanyDb(tenantId, "departments", {
+      id: deptId,
+      tenant_id: tenantId,
+      name: "Operations",
+      code: "OPS",
+    });
+    await mirrorTenantRecordToCompanyDb(tenantId, "employees", {
+      id: adminId,
+      tenant_id: tenantId,
+      employee_code: adminCode,
+      full_name: adminName,
+      email: adminEmail,
+      department: "Administration",
+      designation: "Company Super Admin",
+      role: "super_admin",
+      password_hash: passwordHash,
+      must_change_password: 0,
+      is_active: 1,
+    });
+  }
+
   // Sync initial employee to centralized minimal usage registry
   await syncEmployeeUsageEvent({
     tenantId,
@@ -308,6 +338,7 @@ export async function POST(request: Request) {
       dbMode,
       maxEmployees,
       companyAdmin: { employeeCode: adminCode, email: adminEmail, tempPassword: adminPassword },
+      schemaProvisioning,
     },
     { status: 201 }
   );

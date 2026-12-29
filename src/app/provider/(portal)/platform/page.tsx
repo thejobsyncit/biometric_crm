@@ -102,7 +102,12 @@ export default function SaaSPlatformAdminPage() {
   const [dbEndpointUrl, setDbEndpointUrl] = useState("");
   const [dbApiToken, setDbApiToken] = useState("");
   const [registering, setRegistering] = useState(false);
-  const [registerMsg, setRegisterMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [registerMsg, setRegisterMsg] = useState<{
+    type: "success" | "error";
+    text: string;
+    schemaNote?: string;
+    sqlScript?: string;
+  } | null>(null);
 
   const activeDbMeta = getCloudProviderMeta(dbProvider);
 
@@ -256,6 +261,14 @@ export default function SaaSPlatformAdminPage() {
         tenantCode?: string;
         dbMode?: string;
         companyAdmin?: { employeeCode: string; email: string; tempPassword: string };
+        schemaProvisioning?: {
+          provisioned: boolean;
+          mode: string;
+          tablesCreated: number;
+          totalTables: number;
+          message: string;
+          sqlScript?: string;
+        } | null;
         error?: string;
       };
       if (res.ok) {
@@ -268,7 +281,12 @@ export default function SaaSPlatformAdminPage() {
         setDbPass("");
         setDbConnectionUri("");
         setNotice(okText);
-        setRegisterMsg({ type: "success", text: okText });
+        setRegisterMsg({
+          type: "success",
+          text: okText,
+          schemaNote: json.schemaProvisioning?.message,
+          sqlScript: json.schemaProvisioning?.sqlScript,
+        });
         load();
       } else {
         const errText = json.error ?? `Failed to register company (HTTP ${res.status}).`;
@@ -339,18 +357,37 @@ export default function SaaSPlatformAdminPage() {
     load();
   }
 
-  async function runDbAction(tenantId: string, action: "health_check" | "reconcile_usage") {
+  async function runDbAction(
+    tenantId: string,
+    action: "health_check" | "reconcile_usage" | "sync_to_company_db"
+  ) {
     const res = await fetch("/api/provider/databases", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, tenantId }),
     });
-    const json = (await res.json()) as {
+    const json = (await res.json().catch(() => ({}))) as {
       connectionStatus?: string;
       latencyMs?: number;
       reconciledCount?: number;
       retriedEvents?: number;
+      syncedCounts?: Record<string, number>;
+      errors?: string[];
     };
+    if (action === "sync_to_company_db") {
+      const counts = json.syncedCounts
+        ? Object.entries(json.syncedCounts)
+            .map(([k, v]) => `${k}: ${v}`)
+            .join(", ")
+        : "";
+      setNotice(
+        res.ok
+          ? `Synced records to Company DB! (${counts})`
+          : `Sync warning (${counts}): ${json.errors?.join(" | ") ?? "Check Supabase tables / API key permissions."}`
+      );
+      load();
+      return;
+    }
     if (res.ok) {
       setNotice(
         action === "health_check"
@@ -527,6 +564,15 @@ export default function SaaSPlatformAdminPage() {
                   >
                     Reconcile
                   </button>
+                  {c.db_mode === "company_owned" && (
+                    <button
+                      type="button"
+                      onClick={() => runDbAction(c.id, "sync_to_company_db")}
+                      className="px-2 py-1 rounded bg-purple-100 hover:bg-purple-200 text-purple-800 text-[11px] font-semibold"
+                    >
+                      Sync DB
+                    </button>
+                  )}
                   {c.status === "active" ? (
                     <button
                       type="button"
@@ -740,13 +786,33 @@ export default function SaaSPlatformAdminPage() {
         {registerMsg && (
           <div
             role="alert"
-            className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+            className={`rounded-xl border px-4 py-3 text-xs space-y-2 ${
               registerMsg.type === "success"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
                 : "border-rose-200 bg-rose-50 text-rose-700"
             }`}
           >
-            {registerMsg.text}
+            <p className="font-semibold">{registerMsg.text}</p>
+            {registerMsg.schemaNote && (
+              <p className="text-[11.5px] font-medium opacity-90">{registerMsg.schemaNote}</p>
+            )}
+            {registerMsg.sqlScript && (
+              <div className="pt-1 space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(registerMsg.sqlScript!);
+                    setNotice("Copied 22-table PostgreSQL schema SQL to clipboard!");
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#071F45] text-white text-[11px] font-semibold"
+                >
+                  Copy 22-Table PostgreSQL SQL Script
+                </button>
+                <pre className="max-h-40 overflow-auto rounded-lg bg-slate-900 text-slate-100 p-2.5 text-[10.5px] font-mono">
+                  {registerMsg.sqlScript}
+                </pre>
+              </div>
+            )}
           </div>
         )}
 

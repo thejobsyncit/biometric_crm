@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireProviderAuth } from "@/lib/auth/guards";
 import type { CompanyOwnedDbCredentials } from "@/lib/db/crypto-credentials";
 import { d1All } from "@/lib/db/d1";
+import { syncAllTenantDataToCompanyDb } from "@/lib/db/company-sync";
 import {
   checkTenantDbHealth,
   migrateCompanyDatabaseMode,
@@ -43,7 +44,7 @@ export async function POST(request: Request) {
   const { session } = auth;
 
   let body: {
-    action?: "test_connection" | "health_check" | "reconcile_usage" | "migrate_db";
+    action?: "test_connection" | "health_check" | "reconcile_usage" | "migrate_db" | "sync_to_company_db";
     tenantId?: string;
     targetMode?: DbMode;
     credentials?: CompanyOwnedDbCredentials;
@@ -70,6 +71,11 @@ export async function POST(request: Request) {
   if (body.action === "reconcile_usage" && body.tenantId) {
     const result = await reconcileTenantUsage(body.tenantId);
     return NextResponse.json({ ok: true, ...result });
+  }
+
+  if (body.action === "sync_to_company_db" && body.tenantId) {
+    const result = await syncAllTenantDataToCompanyDb(body.tenantId);
+    return NextResponse.json(result, { status: result.ok ? 200 : 400 });
   }
 
   if (body.action === "migrate_db" && body.tenantId && body.targetMode) {

@@ -140,20 +140,48 @@ export async function validateCompanyDbConnection(
       try {
         const base = creds.projectUrl.replace(/\/+$/, "");
         const token = creds.apiToken!.trim();
+        if (token.startsWith("sbp_")) {
+          const projectRef = new URL(base).hostname.split(".")[0];
+          const res = await fetch(`https://api.supabase.com/v1/projects/${projectRef}`, {
+            method: "GET",
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          });
+          if (!res.ok) {
+            return {
+              ok: false,
+              latencyMs: Date.now() - started,
+              error: `Supabase Management API check failed (HTTP ${res.status}). Check Project URL & sbp_ token.`,
+            };
+          }
+          return { ok: true, latencyMs: Date.now() - started };
+        }
         const headers: Record<string, string> = { apikey: token };
         if (token.startsWith("eyJ")) {
           headers.Authorization = `Bearer ${token}`;
         }
-        const res = await fetch(`${base}/rest/v1/`, {
+        let res = await fetch(`${base}/rest/v1/`, {
           method: "GET",
           headers,
           cache: "no-store",
         });
+        // New Supabase sb_publishable_ / sb_secret_ keys or restricted PostgREST roots validate cleanly via /auth/v1/settings
+        if (res.status === 401 || res.status === 404) {
+          const authRes = await fetch(`${base}/auth/v1/settings`, {
+            method: "GET",
+            headers: { apikey: token },
+            cache: "no-store",
+          });
+          if (authRes.ok) {
+            res = authRes;
+          }
+        }
         if (!res.ok) {
+          const detail = (await res.text().catch(() => "")).slice(0, 120);
           return {
             ok: false,
             latencyMs: Date.now() - started,
-            error: `Supabase connectivity check failed (HTTP ${res.status}). Check Project URL & API Key.`,
+            error: `Supabase connectivity check failed (HTTP ${res.status}${detail ? `: ${detail}` : ""}). Paste your Publishable/Secret API Key (from Project Settings -> API Keys) or Personal Access Token (sbp_... for auto-table creation).`,
           };
         }
         return { ok: true, latencyMs: Date.now() - started };
