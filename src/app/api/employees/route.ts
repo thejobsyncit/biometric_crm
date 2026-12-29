@@ -236,10 +236,14 @@ export async function POST(request: Request) {
 
   const deviceUserId = body.deviceUserId?.trim() || null;
   if (deviceUserId) {
+    const defaultDevice = await d1First<{ id: string }>(
+      `SELECT id FROM biometric_devices WHERE tenant_id = ? AND is_active = 1 ORDER BY created_at ASC LIMIT 1`,
+      [session.tenantId]
+    );
     await d1Run(
       `INSERT INTO employee_device_mappings (tenant_id, employee_id, device_id, device_user_id, assigned_by)
-       VALUES (?, ?, NULL, ?, ?)`,
-      [session.tenantId, id, deviceUserId, session.id]
+       VALUES (?, ?, ?, ?, ?)`,
+      [session.tenantId, id, defaultDevice?.id ?? null, deviceUserId, session.id]
     );
   }
 

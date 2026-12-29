@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { logAudit, requireCustomerAuth } from "@/lib/auth/guards";
+import { mirrorTenantRecordToCompanyDb } from "@/lib/db/company-sync";
 import { d1All, d1First, d1Run } from "@/lib/db/d1";
 import { istDateTimeToUtcIso } from "@/lib/time/ist";
 
@@ -151,6 +152,17 @@ export async function PATCH(request: Request) {
         session.tenantId,
       ]
     );
+    const savedAtt = await d1First<Record<string, unknown>>(
+      `SELECT id, tenant_id, employee_id, shift_date, check_in_at, check_out_at,
+              check_in_source, check_out_source, check_in_verify_mode,
+              gross_work_mins, total_break_mins, net_work_mins, late_by_mins,
+              status, is_regularized, regularization_reason, created_at, updated_at
+       FROM attendance_daily WHERE id = ? AND tenant_id = ? LIMIT 1`,
+      [reg.attendance_daily_id, session.tenantId]
+    );
+    if (savedAtt) {
+      await mirrorTenantRecordToCompanyDb(session.tenantId, "attendance_daily", savedAtt, "id");
+    }
   }
 
   // Send in-app notification to the employee

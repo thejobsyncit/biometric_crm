@@ -7,6 +7,8 @@ import {
 } from "@/lib/auth/crypto-session";
 import { logLoginActivity } from "@/lib/auth/guards";
 import { verifyPassword } from "@/lib/auth/password";
+import { executeDirectOnCompanyDb, supportsDirectSqlRouting } from "@/lib/db/company-direct-router";
+import { getCompanyOwnedCreds } from "@/lib/db/company-sync";
 import { d1All } from "@/lib/db/d1";
 import {
   CUSTOMER_ROLE_HOME,
@@ -77,7 +79,69 @@ export async function POST(request: Request) {
        WHERE LOWER(e.employee_code) = ? OR LOWER(e.email) = ?`;
 
   const params = tenantCode ? [tenantCode, identifier, identifier] : [identifier, identifier];
-  const rows = await d1All<EmployeeLoginRow>(sql, params);
+  let rows = await d1All<EmployeeLoginRow>(sql, params);
+
+  // If no match in SaaS D1, also check Direct Company-Owned DB tenants (Zero SaaS D1 storage mode!)
+  if (rows.length === 0) {
+    const ownedCompanies = await d1All<{
+      id: string;
+      tenant_code: string;
+      name: string;
+      status: string;
+      subscription_status: string;
+    }>(
+      tenantCode
+        ? `SELECT c.id, c.tenant_code, c.name, c.status, c.subscription_status
+           FROM companies c
+           JOIN company_db_configs db ON db.tenant_id = c.id
+           WHERE db.db_mode = 'company_owned' AND UPPER(c.tenant_code) = ?`
+        : `SELECT c.id, c.tenant_code, c.name, c.status, c.subscription_status
+           FROM companies c
+           JOIN company_db_configs db ON db.tenant_id = c.id
+           WHERE db.db_mode = 'company_owned' AND c.status = 'active'`,
+      tenantCode ? [tenantCode] : []
+    );
+
+    const directRows: EmployeeLoginRow[] = [];
+    for (const comp of ownedCompanies) {
+      try {
+        const creds = await getCompanyOwnedCreds(comp.id);
+        if (!creds || !supportsDirectSqlRouting(creds)) continue;
+        const res = await executeDirectOnCompanyDb<{
+          id: string;
+          tenant_id: string;
+          employee_code: string;
+          full_name: string;
+          email: string;
+          department: string | null;
+          department_id: string | null;
+          role: CustomerRole;
+          password_hash: string;
+          must_change_password: number;
+          is_active: number;
+        }>(
+          creds,
+          `SELECT id, tenant_id, employee_code, full_name, email, department, department_id,
+                  role, password_hash, must_change_password, is_active
+           FROM employees
+           WHERE tenant_id = ? AND (LOWER(employee_code) = ? OR LOWER(email) = ?)`,
+          [comp.id, identifier, identifier]
+        );
+        for (const emp of res?.results ?? []) {
+          directRows.push({
+            ...emp,
+            tenant_code: comp.tenant_code,
+            company_name: comp.name,
+            company_status: comp.status,
+            subscription_status: comp.subscription_status,
+          });
+        }
+      } catch {
+        // skip unreachable external DB and continue checking other companies
+      }
+    }
+    rows = directRows;
+  }
 
   let row: EmployeeLoginRow | null = null;
   for (const candidate of rows) {

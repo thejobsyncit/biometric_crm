@@ -150,6 +150,8 @@ export const POSTGRES_TENANT_STATEMENTS: string[] = [
     shift_date DATE NOT NULL,
     check_in_at TIMESTAMPTZ,
     check_out_at TIMESTAMPTZ,
+    check_in_time_ist TEXT,
+    check_out_time_ist TEXT,
     check_in_source TEXT,
     check_out_source TEXT,
     check_in_verify_mode TEXT,
@@ -376,9 +378,15 @@ export const POSTGRES_TENANT_STATEMENTS: string[] = [
 export const POSTGRES_TENANT_SCHEMA_SQL =
   "-- GoJobSync Biometric CRM — Auto-Generated Company PostgreSQL Schema (22 Tables)\n\n" +
   POSTGRES_TENANT_STATEMENTS.map((s) => `${s};`).join("\n\n") +
-  "\n\n-- Grant PostgREST API access for Supabase keys\n" +
+  "\n\n-- Ensure IST 12-hour readable columns exist on existing attendance_daily tables\n" +
+  "ALTER TABLE IF EXISTS public.attendance_daily ADD COLUMN IF NOT EXISTS check_in_time_ist TEXT;\n" +
+  "ALTER TABLE IF EXISTS public.attendance_daily ADD COLUMN IF NOT EXISTS check_out_time_ist TEXT;\n\n" +
+  "-- Grant PostgREST API access & disable RLS on CRM tables for GoJobSync backend sync\n" +
   "GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;\n" +
-  "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;\n";
+  "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;\n" +
+  TENANT_TABLE_NAMES.map((t) => `ALTER TABLE IF EXISTS public."${t}" DISABLE ROW LEVEL SECURITY;`).join("\n") +
+  "\n\n-- Refresh Supabase PostgREST schema cache immediately\n" +
+  "NOTIFY pgrst, 'reload schema';\n";
 
 export const SQLITE_TENANT_STATEMENTS: string[] = POSTGRES_TENANT_STATEMENTS.map((stmt) =>
   stmt

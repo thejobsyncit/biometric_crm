@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { verifyPassword } from "@/lib/auth/password";
 import { normalizeBiometricEvent, parseZktecoAttlogBody } from "@/lib/biometric/adapter";
+import { mirrorTenantRecordToCompanyDb } from "@/lib/db/company-sync";
 import { d1First, d1Run } from "@/lib/db/d1";
 import { getIstDateString, istDateTimeToUtcIso } from "@/lib/time/ist";
 
@@ -229,6 +230,17 @@ export async function POST(request: Request) {
           status,
         ]
       );
+      const savedIn = await d1First<Record<string, unknown>>(
+        `SELECT id, tenant_id, employee_id, shift_date, check_in_at, check_out_at,
+                check_in_source, check_out_source, check_in_verify_mode,
+                gross_work_mins, total_break_mins, net_work_mins, late_by_mins,
+                status, is_regularized, created_at, updated_at
+         FROM attendance_daily WHERE tenant_id = ? AND employee_id = ? AND shift_date = ? LIMIT 1`,
+        [device.tenant_id, employeeId, shiftDate]
+      );
+      if (savedIn) {
+        await mirrorTenantRecordToCompanyDb(device.tenant_id, "attendance_daily", savedIn, "id");
+      }
     } else {
       // Subsequent punch -> Check Out & recalculate work duration
       const checkInMs = existingDaily.check_in_at
@@ -256,6 +268,17 @@ export async function POST(request: Request) {
          WHERE id = ? AND tenant_id = ?`,
         [event.capturedAt, grossMins, netMins, status, existingDaily.id, device.tenant_id]
       );
+      const savedOut = await d1First<Record<string, unknown>>(
+        `SELECT id, tenant_id, employee_id, shift_date, check_in_at, check_out_at,
+                check_in_source, check_out_source, check_in_verify_mode,
+                gross_work_mins, total_break_mins, net_work_mins, late_by_mins,
+                status, is_regularized, created_at, updated_at
+         FROM attendance_daily WHERE id = ? AND tenant_id = ? LIMIT 1`,
+        [existingDaily.id, device.tenant_id]
+      );
+      if (savedOut) {
+        await mirrorTenantRecordToCompanyDb(device.tenant_id, "attendance_daily", savedOut, "id");
+      }
     }
 
     if (approvedLeave) {

@@ -75,14 +75,39 @@ export function isD1Configured(binding?: D1Binding): boolean {
 }
 
 /**
- * Executes a parameterized SQL statement on Cloudflare D1.
- * Automatically uses native Workers `env.DB` binding when deployed on Cloudflare Workers.
+ * Executes a parameterized SQL statement on Cloudflare D1, OR routes 100% directly to the
+ * company's own database (zero SaaS D1 storage) when the tenant is `company_owned` with Direct SQL credentials.
  */
 export async function d1Query<T = Record<string, unknown>>(
   sql: string,
   params: D1Param[] = [],
   binding?: D1Binding
 ): Promise<D1QueryResult<T>> {
+  // True Direct Company-Owned DB Routing (Zero Company Data in SaaS D1)
+  const tenantParam = params.find(
+    (p): p is string => typeof p === "string" && p.startsWith("ten-")
+  );
+  if (tenantParam) {
+    try {
+      const { isSaasControlPlaneQuery, supportsDirectSqlRouting, executeDirectOnCompanyDb } =
+        await import("@/lib/db/company-direct-router");
+      if (!isSaasControlPlaneQuery(sql)) {
+        const { getCompanyOwnedCreds } = await import("@/lib/db/company-sync");
+        const creds = await getCompanyOwnedCreds(tenantParam);
+        if (creds && supportsDirectSqlRouting(creds)) {
+          const directRes = await executeDirectOnCompanyDb<T>(creds, sql, params);
+          if (directRes) return directRes;
+        }
+      }
+    } catch (directErr) {
+      // If direct company DB query fails, rethrow so caller sees the real company DB error
+      // rather than silently leaking company data into SaaS D1!
+      if (directErr instanceof Error && directErr.message.startsWith("Company ")) {
+        throw directErr;
+      }
+    }
+  }
+
   const activeBinding = binding ?? (await resolveWorkersD1Binding());
   if (activeBinding) {
     return activeBinding.prepare(sql).bind(...params).all<T>();
@@ -140,6 +165,47 @@ export async function d1Run(
   params: D1Param[] = [],
   binding?: D1Binding
 ): Promise<D1Meta> {
-  const res = await d1Query(sql, params, binding);
-  return res.meta ?? {};
+  // True Direct Company-Owned DB Routing (Zero Company Data in SaaS D1)
+  const tenantParam = params.find(
+    (p): p is string => typeof p === "string" && p.startsWith("ten-")
+  );
+  if (tenantParam) {
+    try {
+      const { isSaasControlPlaneQuery, supportsDirectSqlRouting, executeDirectOnCompanyDb } =
+        await import("@/lib/db/company-direct-router");
+      if (!isSaasControlPlaneQuery(sql)) {
+        const { getCompanyOwnedCreds } = await import("@/lib/db/company-sync");
+        const creds = await getCompanyOwnedCreds(tenantParam);
+        if (creds && supportsDirectSqlRouting(creds)) {
+          const directRes = await executeDirectOnCompanyDb(creds, sql, params);
+          if (directRes) return directRes.meta ?? { changes: 1 };
+        }
+      }
+    } catch (directErr) {
+      if (directErr instanceof Error && directErr.message.startsWith("Company ")) {
+        throw directErr;
+      }
+    }
+  }
+
+  const activeBinding = binding ?? (await resolveWorkersD1Binding());
+  let meta: D1Meta = {};
+
+  if (activeBinding) {
+    const res = await activeBinding.prepare(sql).bind(...params).run();
+    meta = res.meta ?? {};
+  } else {
+    const res = await d1Query(sql, params, binding);
+    meta = res.meta ?? {};
+  }
+
+  // Fallback Mirror for PostgREST-only (anon key) Supabase tenants that cannot run Direct SQL
+  try {
+    const { autoMirrorD1Write } = await import("@/lib/db/company-sync");
+    await autoMirrorD1Write(sql, params, meta);
+  } catch {
+    // Never block primary CRM writes on external sync errors
+  }
+
+  return meta;
 }

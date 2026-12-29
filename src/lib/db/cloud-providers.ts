@@ -49,7 +49,8 @@ export const CLOUD_DB_PROVIDERS: CloudDbProviderMeta[] = [
     defaultPort: 5432,
     defaultSslMode: "require",
     uriPlaceholder: "postgresql://postgres.[ref]:[PASSWORD]@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
-    helperText: "Connect via Supabase Project URL + Service Role Key and/or Pooled PostgreSQL Connection URI.",
+    helperText:
+      "For 100% Direct Zero-SaaS-Storage mode (no company data saved in GoJobSync DB + auto 22-table creation), paste your Supabase Personal Access Token (sbp_...) + Project URL.",
   },
   {
     id: "neon",
