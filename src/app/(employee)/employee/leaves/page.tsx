@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { INITIAL_LEAVES, LeaveItem } from '@/lib/crm-types';
+import { useActionLock } from '@/lib/hooks/useActionLock';
 
 interface LeaveBalanceCard {
   id: string;
@@ -26,6 +27,7 @@ export default function EmployeeLeavesPage() {
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const { isBusy, runLocked } = useActionLock();
 
   useEffect(() => {
     fetch('/api/leaves', { cache: 'no-store', credentials: 'include' })
@@ -61,22 +63,24 @@ export default function EmployeeLeavesPage() {
   const handleApplyLeave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!startDate || !endDate) return;
-    setNotice(null);
-    const res = await fetch('/api/leaves', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ leaveCode, startDate, endDate, reason }),
+    await runLocked('apply-leave', async () => {
+      setNotice(null);
+      const res = await fetch('/api/leaves', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leaveCode, startDate, endDate, reason }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.leaves)) {
+        setLeaves(data.leaves);
+        setStartDate('');
+        setEndDate('');
+        setReason('');
+        setNotice({ ok: true, text: 'Leave request submitted.' });
+      } else {
+        setNotice({ ok: false, text: data.error ?? 'Failed to apply for leave.' });
+      }
     });
-    const data = await res.json();
-    if (res.ok && Array.isArray(data.leaves)) {
-      setLeaves(data.leaves);
-      setStartDate('');
-      setEndDate('');
-      setReason('');
-      setNotice({ ok: true, text: 'Leave request submitted.' });
-    } else {
-      setNotice({ ok: false, text: data.error ?? 'Failed to apply for leave.' });
-    }
   };
 
   const inputClass =
@@ -229,9 +233,10 @@ export default function EmployeeLeavesPage() {
           </div>
           <button
             type="submit"
-            className="h-11 px-5 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-[#057B95] focus-visible:ring-offset-2 transition-colors"
+            disabled={isBusy('apply-leave')}
+            className="h-11 px-5 rounded-lg bg-[#057B95] hover:bg-[#04667C] disabled:opacity-50 text-white text-[13px] font-semibold tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-[#057B95] focus-visible:ring-offset-2 transition-colors"
           >
-            Apply Leave
+            {isBusy('apply-leave') ? 'Submitting...' : 'Apply Leave'}
           </button>
         </div>
       </form>

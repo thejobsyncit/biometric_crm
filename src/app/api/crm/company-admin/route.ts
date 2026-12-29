@@ -248,6 +248,12 @@ export async function POST(request: Request) {
           ? "Department Manager"
           : "Employee");
 
+    const requestedPayType = body.payType === "intern" ? "intern" : "full_time";
+    const effectiveDesignation =
+      requestedPayType === "intern" && !String(body.designation ?? "").trim()
+        ? "Intern"
+        : designation;
+
     await d1Run(
       `INSERT INTO employees (
          id, tenant_id, employee_code, full_name, email, department, department_id,
@@ -262,7 +268,7 @@ export async function POST(request: Request) {
         email,
         dept?.name ?? (role === "hr_admin" ? "Human Resources" : "Operations"),
         departmentId,
-        designation,
+        effectiveDesignation,
         role,
         DEFAULT_SHIFT_START,
         DEFAULT_SHIFT_END,
@@ -272,8 +278,19 @@ export async function POST(request: Request) {
       ]
     );
 
-    // Automatic GoJobSync Payroll Enrollment
-    const defStruct = createDefaultStructure(role, designation);
+    // Automatic The JobSync Payroll Enrollment
+    const defStruct = createDefaultStructure(role, effectiveDesignation);
+    if (requestedPayType === "intern") {
+      defStruct.payType = "intern";
+      defStruct.monthlyStipend = Math.max(0, Number(body.monthlySalary ?? 7000));
+      defStruct.enablePf = false;
+      defStruct.enableEsi = false;
+      defStruct.employeeLwf = 0;
+      defStruct.employerLwf = 0;
+      defStruct.professionalTax = 0;
+    } else if (body.monthlySalary && Number(body.monthlySalary) > 0) {
+      defStruct.monthlyCtc = Number(body.monthlySalary);
+    }
     const defBreak = computeCtcBreakdown(defStruct);
     await d1Run(
       `INSERT OR IGNORE INTO payroll_profiles (

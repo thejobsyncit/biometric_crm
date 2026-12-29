@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { PrintablePayslipModal, type PrintablePayslip } from "@/components/ui/PrintablePayslipModal";
+import { useActionLock } from "@/lib/hooks/useActionLock";
 import { formatIstTime, getIstDateString } from "@/lib/time/ist";
 
 interface EmployeeOverview {
@@ -104,6 +105,7 @@ export default function EmployeeWorkspacePage() {
   const [ticketCategory, setTicketCategory] = useState("attendance");
   const [ticketSubject, setTicketSubject] = useState("");
   const [ticketDesc, setTicketDesc] = useState("");
+  const { runLocked } = useActionLock();
 
   async function load() {
     const [res, regRes] = await Promise.all([
@@ -125,26 +127,28 @@ export default function EmployeeWorkspacePage() {
 
   async function submitRegularization(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/crm/regularizations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        shiftDate: regDate,
-        requestedCheckIn: regCheckIn || undefined,
-        requestedCheckOut: regCheckOut || undefined,
-        reason: regReason,
-      }),
+    await runLocked("submit-reg", async () => {
+      const res = await fetch("/api/crm/regularizations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shiftDate: regDate,
+          requestedCheckIn: regCheckIn || undefined,
+          requestedCheckOut: regCheckOut || undefined,
+          reason: regReason,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (res.ok) {
+        setRegCheckIn("");
+        setRegCheckOut("");
+        setRegReason("");
+        setNotice("Regularization request submitted to HR for approval.");
+        load();
+      } else {
+        setNotice(json.error ?? "Failed to submit regularization request.");
+      }
     });
-    const json = (await res.json().catch(() => ({}))) as { error?: string };
-    if (res.ok) {
-      setRegCheckIn("");
-      setRegCheckOut("");
-      setRegReason("");
-      setNotice("Regularization request submitted to HR for approval.");
-      load();
-    } else {
-      setNotice(json.error ?? "Failed to submit regularization request.");
-    }
   }
 
   useEffect(() => {
@@ -174,37 +178,41 @@ export default function EmployeeWorkspacePage() {
 
   async function submitLeave(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/crm/leaves", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leaveTypeId, startDate, endDate, reason: leaveReason }),
+    await runLocked("submit-leave", async () => {
+      const res = await fetch("/api/crm/leaves", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leaveTypeId, startDate, endDate, reason: leaveReason }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (res.ok) {
+        setLeaveReason("");
+        setNotice("Leave request submitted.");
+        load();
+      } else {
+        setNotice(json.error ?? "Failed to apply for leave.");
+      }
     });
-    const json = (await res.json()) as { error?: string };
-    if (res.ok) {
-      setLeaveReason("");
-      setNotice("Leave request submitted.");
-      load();
-    } else {
-      setNotice(json.error ?? "Failed to apply for leave.");
-    }
   }
 
   async function submitTicket(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/crm/support", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ category: ticketCategory, subject: ticketSubject, description: ticketDesc }),
+    await runLocked("submit-ticket", async () => {
+      const res = await fetch("/api/crm/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category: ticketCategory, subject: ticketSubject, description: ticketDesc }),
+      });
+      const json = (await res.json()) as { ticketNumber?: string; error?: string };
+      if (res.ok) {
+        setTicketSubject("");
+        setTicketDesc("");
+        setNotice(`Support ticket ${json.ticketNumber} created.`);
+        load();
+      } else {
+        setNotice(json.error ?? "Failed to create support ticket.");
+      }
     });
-    const json = (await res.json()) as { ticketNumber?: string; error?: string };
-    if (res.ok) {
-      setTicketSubject("");
-      setTicketDesc("");
-      setNotice(`Support ticket ${json.ticketNumber} created.`);
-      load();
-    } else {
-      setNotice(json.error ?? "Failed to create support ticket.");
-    }
   }
 
   if (!data) {

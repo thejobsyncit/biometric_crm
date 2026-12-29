@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useActionLock } from "@/lib/hooks/useActionLock";
 
 interface LeaveTypeItem {
   id: string;
@@ -17,6 +18,7 @@ export function LeaveTypesManager({ onSaved }: { onSaved?: (msg: string) => void
   const [quota, setQuota] = useState("12");
   const [isPaid, setIsPaid] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
+  const { isBusy, runLocked } = useActionLock();
 
   async function load() {
     const res = await fetch("/api/crm/leave-types", {
@@ -36,67 +38,73 @@ export function LeaveTypesManager({ onSaved }: { onSaved?: (msg: string) => void
   async function addLeaveType(e: React.FormEvent) {
     e.preventDefault();
     if (!code.trim() || !name.trim()) return;
-    const res = await fetch("/api/crm/leave-types", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        code,
-        name,
-        annualQuota: Number(quota || 0),
-        isPaid,
-      }),
+    await runLocked("add-leave-type", async () => {
+      const res = await fetch("/api/crm/leave-types", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code,
+          name,
+          annualQuota: Number(quota || 0),
+          isPaid,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (res.ok) {
+        setCode("");
+        setName("");
+        setQuota("12");
+        setIsPaid(true);
+        const m = "Company leave type added & employee balances initialized.";
+        setMsg(m);
+        onSaved?.(m);
+        load();
+      } else {
+        setMsg(json.error ?? "Unable to add leave type.");
+      }
     });
-    const json = (await res.json()) as { error?: string };
-    if (res.ok) {
-      setCode("");
-      setName("");
-      setQuota("12");
-      setIsPaid(true);
-      const m = "Company leave type added & employee balances initialized.";
-      setMsg(m);
-      onSaved?.(m);
-      load();
-    } else {
-      setMsg(json.error ?? "Unable to add leave type.");
-    }
   }
 
   async function saveRow(item: LeaveTypeItem) {
-    const res = await fetch("/api/crm/leave-types", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: item.id,
-        code: item.code,
-        name: item.name,
-        annualQuota: item.annual_quota,
-        isPaid: item.is_paid === 1,
-      }),
+    await runLocked(`save-${item.id}`, async () => {
+      const res = await fetch("/api/crm/leave-types", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: item.id,
+          code: item.code,
+          name: item.name,
+          annualQuota: item.annual_quota,
+          isPaid: item.is_paid === 1,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (res.ok) {
+        const m = `Updated ${item.code} (${item.annual_quota} days/year).`;
+        setMsg(m);
+        onSaved?.(m);
+        load();
+      } else {
+        setMsg(json.error ?? "Unable to update leave type.");
+      }
     });
-    const json = (await res.json()) as { error?: string };
-    if (res.ok) {
-      const m = `Updated ${item.code} (${item.annual_quota} days/year).`;
-      setMsg(m);
-      onSaved?.(m);
-      load();
-    } else {
-      setMsg(json.error ?? "Unable to update leave type.");
-    }
   }
 
   async function deleteRow(id: string) {
-    const res = await fetch(`/api/crm/leave-types?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
+    await runLocked(`del-${id}`, async () => {
+      const res = await fetch(`/api/crm/leave-types?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const json = (await res.json()) as { error?: string };
+      if (res.ok) {
+        const m = "Leave type deleted.";
+        setMsg(m);
+        onSaved?.(m);
+        load();
+      } else {
+        setMsg(json.error ?? "Unable to delete leave type.");
+      }
     });
-    const json = (await res.json()) as { error?: string };
-    if (res.ok) {
-      const m = "Leave type deleted.";
-      setMsg(m);
-      onSaved?.(m);
-      load();
-    } else {
-      setMsg(json.error ?? "Unable to delete leave type.");
-    }
   }
 
   return (
@@ -170,15 +178,17 @@ export function LeaveTypesManager({ onSaved }: { onSaved?: (msg: string) => void
             <div className="sm:col-span-2 flex gap-1.5 justify-end">
               <button
                 type="button"
+                disabled={isBusy(`save-${item.id}`)}
                 onClick={() => saveRow(item)}
-                className="px-2.5 h-8 rounded-lg bg-[#057B95] text-white font-semibold"
+                className="px-2.5 h-8 rounded-lg bg-[#057B95] text-white font-semibold disabled:opacity-50"
               >
-                Save
+                {isBusy(`save-${item.id}`) ? "..." : "Save"}
               </button>
               <button
                 type="button"
+                disabled={isBusy(`del-${item.id}`)}
                 onClick={() => deleteRow(item.id)}
-                className="px-2.5 h-8 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-semibold"
+                className="px-2.5 h-8 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-semibold disabled:opacity-50"
               >
                 Del
               </button>
@@ -218,9 +228,10 @@ export function LeaveTypesManager({ onSaved }: { onSaved?: (msg: string) => void
         </label>
         <button
           type="submit"
-          className="sm:col-span-2 h-9 rounded-lg bg-[#071F45] text-white text-xs font-semibold"
+          disabled={isBusy("add-leave-type")}
+          className="sm:col-span-2 h-9 rounded-lg bg-[#071F45] text-white text-xs font-semibold disabled:opacity-50"
         >
-          Add Type
+          {isBusy("add-leave-type") ? "Adding..." : "Add Type"}
         </button>
       </form>
     </div>

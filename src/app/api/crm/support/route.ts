@@ -86,6 +86,27 @@ export async function POST(request: Request) {
           : "company_admin"
         : "provider";
 
+  const recentDup = await d1First<{ id: string; ticket_number: string; escalation_stage: string }>(
+    `SELECT id, ticket_number, escalation_stage
+     FROM support_tickets
+     WHERE tenant_id = ? AND created_by_employee_id = ? AND LOWER(subject) = LOWER(?)
+       AND status = 'open' AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-60 seconds')
+     LIMIT 1`,
+    [session.tenantId, session.id, subject]
+  );
+  if (recentDup) {
+    return NextResponse.json(
+      {
+        ok: true,
+        id: recentDup.id,
+        ticketNumber: recentDup.ticket_number,
+        escalationStage: recentDup.escalation_stage,
+        deduplicated: true,
+      },
+      { status: 200 }
+    );
+  }
+
   const id = `tkt-${crypto.randomUUID().slice(0, 8)}`;
   const ticketNumber = `TKT-${String(Date.now()).slice(-5)}`;
 

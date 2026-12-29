@@ -86,7 +86,7 @@ export async function enrollDeviceBiometric(
     publicKey: {
       challenge: randomChallenge(),
       rp: {
-        name: 'GoJobSync Biometric CRM',
+        name: 'The JobSync Biometric CRM',
         id: window.location.hostname,
       },
       user: {

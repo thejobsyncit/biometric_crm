@@ -79,11 +79,11 @@ export default function ProviderLoginPage() {
           <div className="flex items-center gap-2.5">
             <img
               src="/gjs-icon.ico"
-              alt="GoJobSync"
+              alt="The JobSync"
               className="h-9 w-9 shrink-0 rounded-lg object-contain"
             />
             <div className="flex items-center gap-2">
-              <span className="text-xl font-bold tracking-tight">GoJobSync</span>
+              <span className="text-xl font-bold tracking-tight">The JobSync</span>
               <span className="rounded-md border border-white/25 bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider">
                 Provider
               </span>

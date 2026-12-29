@@ -10,6 +10,8 @@ export default function HrEmployeesProvisioningPage() {
   const [email, setEmail] = useState('');
   const [department, setDepartment] = useState('Production Line A');
   const [role, setRole] = useState<UserRole>('employee');
+  const [payType, setPayType] = useState<'full_time' | 'intern'>('full_time');
+  const [monthlySalary, setMonthlySalary] = useState('25000');
   const [deviceUserId, setDeviceUserId] = useState('');
   const [tempPassword, setTempPassword] = useState('Welcome@123');
   const [createdNotice, setCreatedNotice] = useState<string | null>(null);
@@ -41,6 +43,8 @@ export default function HrEmployeesProvisioningPage() {
         email: email.trim(),
         department,
         role,
+        payType,
+        monthlySalary: Number(monthlySalary || (payType === 'intern' ? 7000 : 25000)),
         deviceUserId: deviceUserId.trim() || null,
         tempPassword: tempPassword.trim() || 'Welcome@123',
       }),
@@ -184,6 +188,37 @@ export default function HrEmployeesProvisioningPage() {
               <option value="manager">Manager / Shift Supervisor</option>
               <option value="hr_admin">HR Admin</option>
             </select>
+          </div>
+
+          <div>
+            <label className="block text-[13px] font-semibold text-[#071F45] mb-1.5">
+              Employment Type
+            </label>
+            <select
+              value={payType}
+              onChange={(e) => {
+                const next = e.target.value as 'full_time' | 'intern';
+                setPayType(next);
+                setMonthlySalary(next === 'intern' ? '7000' : '25000');
+              }}
+              className={inputClass}
+            >
+              <option value="full_time">Full-Time (CTC + PF/ESI/PT)</option>
+              <option value="intern">Intern (Stipend, ₹0 Statutory)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[13px] font-semibold text-[#071F45] mb-1.5">
+              {payType === 'intern' ? 'Monthly Stipend (₹)' : 'Monthly CTC (₹)'}
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={monthlySalary}
+              onChange={(e) => setMonthlySalary(e.target.value)}
+              className={inputClass}
+            />
           </div>
 
           <div>

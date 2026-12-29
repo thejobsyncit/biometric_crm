@@ -52,7 +52,7 @@ const fmt = (n: number | undefined | null) =>
 
 export function PrintablePayslipModal({
   payslip,
-  companyName = "GoJobSync Biometric CRM",
+  companyName = "The JobSync Biometric CRM",
   onClose,
 }: {
   payslip: PrintablePayslip;
@@ -73,7 +73,7 @@ export function PrintablePayslipModal({
         <div className="flex items-start justify-between border-b border-[#E2E8F0] pb-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-[#057B95]">
-              GoJobSync Salary Payslip · {payslip.month_key} ·{" "}
+              The JobSync Salary Payslip · {payslip.month_key} ·{" "}
               {isIntern ? "Intern Stipend" : "Full-Time CTC"} (
               {payslip.prorata_enabled ? "Pro-Rata" : "Standard"})
             </p>

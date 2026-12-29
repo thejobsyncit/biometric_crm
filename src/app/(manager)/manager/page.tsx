@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useActionLock } from "@/lib/hooks/useActionLock";
 import { formatIstTime } from "@/lib/time/ist";
 
 interface ManagerData {
@@ -59,6 +60,7 @@ export default function DepartmentManagerPage() {
   const [newTktSubject, setNewTktSubject] = useState("");
   const [newTktDesc, setNewTktDesc] = useState("");
   const [newTktTarget, setNewTktTarget] = useState<"hr_admin" | "company_admin">("hr_admin");
+  const { isBusy, runLocked } = useActionLock();
 
   async function load() {
     const opts: RequestInit = { cache: "no-store", credentials: "include" };
@@ -98,53 +100,57 @@ export default function DepartmentManagerPage() {
     id: string,
     action: "forward_to_hr" | "forward_to_company_admin" | "resolve"
   ) {
-    const res = await fetch("/api/crm/support", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, action, note: ticketNotes[id] ?? "" }),
+    await runLocked(`tkt-${id}-${action}`, async () => {
+      const res = await fetch("/api/crm/support", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, action, note: ticketNotes[id] ?? "" }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (res.ok) {
+        setNotice(
+          action === "forward_to_hr"
+            ? "Ticket forwarded to HR Admin."
+            : action === "forward_to_company_admin"
+              ? "Ticket forwarded to Company Admin."
+              : "Ticket resolved by Department Head."
+        );
+        load();
+      } else {
+        setNotice(json.error ?? "Unable to update ticket.");
+      }
     });
-    const json = (await res.json()) as { error?: string };
-    if (res.ok) {
-      setNotice(
-        action === "forward_to_hr"
-          ? "Ticket forwarded to HR Admin."
-          : action === "forward_to_company_admin"
-            ? "Ticket forwarded to Company Admin."
-            : "Ticket resolved by Department Head."
-      );
-      load();
-    } else {
-      setNotice(json.error ?? "Unable to update ticket.");
-    }
   }
 
   async function raiseManagerTicket(e: React.FormEvent) {
     e.preventDefault();
     if (!newTktSubject.trim() || !newTktDesc.trim()) return;
-    const res = await fetch("/api/crm/support", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        category: "general",
-        priority: "medium",
-        subject: newTktSubject,
-        description: newTktDesc,
-        targetStage: newTktTarget,
-      }),
+    await runLocked("raise-manager-ticket", async () => {
+      const res = await fetch("/api/crm/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: "general",
+          priority: "medium",
+          subject: newTktSubject,
+          description: newTktDesc,
+          targetStage: newTktTarget,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (res.ok) {
+        setNewTktSubject("");
+        setNewTktDesc("");
+        setNotice(
+          newTktTarget === "hr_admin"
+            ? "Support ticket raised to HR Admin."
+            : "Support ticket raised to Company Admin."
+        );
+        load();
+      } else {
+        setNotice(json.error ?? "Unable to raise ticket.");
+      }
     });
-    const json = (await res.json()) as { error?: string };
-    if (res.ok) {
-      setNewTktSubject("");
-      setNewTktDesc("");
-      setNotice(
-        newTktTarget === "hr_admin"
-          ? "Support ticket raised to HR Admin."
-          : "Support ticket raised to Company Admin."
-      );
-      load();
-    } else {
-      setNotice(json.error ?? "Unable to raise ticket.");
-    }
   }
 
   useEffect(() => {
@@ -400,9 +406,10 @@ export default function DepartmentManagerPage() {
             />
             <button
               type="submit"
-              className="px-4 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold"
+              disabled={isBusy("raise-manager-ticket")}
+              className="px-4 h-9 rounded-lg bg-[#057B95] text-white text-xs font-semibold disabled:opacity-50"
             >
-              Raise Ticket
+              {isBusy("raise-manager-ticket") ? "Submitting..." : "Raise Ticket"}
             </button>
           </div>
         </form>

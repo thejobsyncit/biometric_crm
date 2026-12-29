@@ -103,6 +103,21 @@ export async function POST(request: Request) {
   }
 
   const totalDays = Math.floor((endMs - startMs) / 86400000) + 1;
+
+  const existingPending = await d1First<{ id: string }>(
+    `SELECT id FROM leave_requests
+     WHERE tenant_id = ? AND employee_id = ? AND leave_type_id = ?
+       AND start_date = ? AND end_date = ? AND status = 'pending'
+     LIMIT 1`,
+    [session.tenantId, session.id, leaveTypeId, startDate, endDate]
+  );
+  if (existingPending) {
+    return NextResponse.json(
+      { ok: true, id: existingPending.id, totalDays, deduplicated: true },
+      { status: 200 }
+    );
+  }
+
   const id = `lv-${crypto.randomUUID().slice(0, 8)}`;
 
   await d1Run(

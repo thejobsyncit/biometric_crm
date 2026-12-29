@@ -134,7 +134,7 @@ export default function MobileBiometricKioskPage() {
         <div className="border-b border-[#E2E8F0] pb-4 flex items-start gap-3">
           <img
             src="/gjs-icon.ico"
-            alt="GoJobSync"
+            alt="The JobSync"
             className="h-10 w-10 rounded-lg object-contain shrink-0 mt-0.5"
           />
           <div>

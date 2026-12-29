@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { PrintablePayslipModal, type PrintablePayslip } from "@/components/ui/PrintablePayslipModal";
 import { LeaveTypesManager } from "@/components/ui/LeaveTypesManager";
+import { SalaryCalculationModal, type CalcPayslipItem } from "@/components/ui/SalaryCalculationModal";
 import { formatIstDateTime, formatIstTime, getIstDateString, getIstMonthKey } from "@/lib/time/ist";
 
 interface HrOverviewData {
@@ -121,6 +122,7 @@ export default function HrCommandCenterPage() {
   const [tickets, setTickets] = useState<HrTicketItem[]>([]);
   const [ticketNotes, setTicketNotes] = useState<Record<string, string>>({});
   const [selectedPayslip, setSelectedPayslip] = useState<PrintablePayslip | null>(null);
+  const [calcPayslip, setCalcPayslip] = useState<CalcPayslipItem | null>(null);
   const [tab, setTab] = useState<"live" | "enrollment" | "leaves" | "regularizations" | "tickets" | "holidays" | "payroll">("live");
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -355,7 +357,7 @@ export default function HrCommandCenterPage() {
     const json = (await res.json()) as { totalEmployees?: number; totalNet?: number; error?: string };
     if (res.ok) {
       setNotice(
-        `GoJobSync Payroll generated for ${monthKey} (${prorataEnabled ? "Pro-Rata" : "Standard"}): ${json.totalEmployees} employees, Net ₹${(json.totalNet ?? 0).toLocaleString("en-IN")}.`
+        `The JobSync Payroll generated for ${monthKey} (${prorataEnabled ? "Pro-Rata" : "Standard"}): ${json.totalEmployees} employees, Net ₹${(json.totalNet ?? 0).toLocaleString("en-IN")}.`
       );
       load();
     } else {
@@ -802,7 +804,7 @@ export default function HrCommandCenterPage() {
           {/* Payroll Controls */}
           <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-bold text-[15px] text-[#071F45]">GoJobSync Monthly Payroll Engine</h2>
+              <h2 className="font-bold text-[15px] text-[#071F45]">The JobSync Monthly Payroll Engine</h2>
               <p className="text-xs text-[#64748B]">
                 CTC Breakdown (Comp A/B/C), Paid Sundays, 60-min free late/permission quota, Intern ₹7k / Full-Time ₹25k defaults.
               </p>
@@ -909,6 +911,13 @@ export default function HrCommandCenterPage() {
                     <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
                       <button
                         type="button"
+                        onClick={() => setCalcPayslip(ps as unknown as CalcPayslipItem)}
+                        className="px-2 py-1 rounded border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-semibold text-[#057B95]"
+                      >
+                        View Calc
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => {
                           setTargetNetModal({ id: ps.id, name: ps.full_name ?? "Employee", currentNet: ps.net_salary });
                           setTargetNetInput(String(ps.net_salary));
@@ -1000,6 +1009,22 @@ export default function HrCommandCenterPage() {
         <PrintablePayslipModal
           payslip={selectedPayslip}
           onClose={() => setSelectedPayslip(null)}
+        />
+      )}
+
+      {calcPayslip && (
+        <SalaryCalculationModal
+          payslip={calcPayslip}
+          onEditRow={() => {
+            setTargetNetModal({
+              id: calcPayslip.id,
+              name: calcPayslip.full_name ?? "Employee",
+              currentNet: calcPayslip.net_salary,
+            });
+            setTargetNetInput(String(calcPayslip.net_salary));
+            setCalcPayslip(null);
+          }}
+          onClose={() => setCalcPayslip(null)}
         />
       )}
 

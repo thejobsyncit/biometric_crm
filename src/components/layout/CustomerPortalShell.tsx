@@ -67,16 +67,16 @@ export function CustomerPortalShell({
           <div>
             <div className="pb-4 border-b border-white/15">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <img
                     src="/gjs-icon.ico"
-                    alt="GoJobSync"
-                    className="h-8 w-8 shrink-0 rounded-lg object-contain"
+                    alt="The JobSync"
+                    className="h-7 w-7 shrink-0 rounded-lg object-contain"
                   />
-                  <span className="text-lg font-bold tracking-tight">GoJobSync</span>
+                  <span className="text-[15px] font-bold tracking-tight whitespace-nowrap">The JobSync</span>
                 </div>
-                <span className="rounded bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider">
-                  Customer CRM
+                <span className="shrink-0 whitespace-nowrap rounded bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider">
+                  CRM
                 </span>
               </div>
               <p className="mt-2 text-[12px] font-semibold text-white/95 truncate">

@@ -99,20 +99,20 @@ export function RoleSidebarShell({
 
           <div className="relative z-10">
             {/* Brand Header */}
-            <Link href={homeHref} className="flex items-center gap-3 pb-5 border-b border-white/15">
+            <Link href={homeHref} className="flex items-center gap-2.5 pb-5 border-b border-white/15">
               <img
                 src="/gjs-icon.ico"
-                alt="GoJobSync"
-                className="w-9 h-9 rounded-lg object-contain shrink-0"
+                alt="The JobSync"
+                className="w-8 h-8 rounded-lg object-contain shrink-0"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between gap-2 flex-1 min-w-0">
                 <span
-                  className="font-bold text-[19px] leading-none tracking-tight text-white"
+                  className="font-bold text-[16px] leading-none tracking-tight text-white whitespace-nowrap"
                   style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
                 >
-                  GoJobSync
+                  The JobSync
                 </span>
-                <span className="px-2 py-0.5 rounded-md bg-white/15 border border-white/25 text-[10px] font-semibold tracking-wider text-white uppercase">
+                <span className="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded-md bg-white/15 border border-white/25 text-[9px] font-semibold tracking-wider text-white uppercase">
                   CRM
                 </span>
               </div>

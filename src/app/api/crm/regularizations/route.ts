@@ -70,6 +70,16 @@ export async function POST(request: Request) {
     daily = { id: newAttId };
   }
 
+  const existingReg = await d1First<{ id: string }>(
+    `SELECT id FROM attendance_regularizations
+     WHERE tenant_id = ? AND employee_id = ? AND attendance_daily_id = ? AND status = 'pending'
+     LIMIT 1`,
+    [session.tenantId, session.id, daily.id]
+  );
+  if (existingReg) {
+    return NextResponse.json({ ok: true, id: existingReg.id, deduplicated: true }, { status: 200 });
+  }
+
   const id = `reg-${crypto.randomUUID().slice(0, 8)}`;
   await d1Run(
     `INSERT INTO attendance_regularizations (

@@ -83,6 +83,20 @@ export async function POST(request: Request) {
 
   const totalDays = Math.floor((endMs - startMs) / 86400000) + 1;
   const leaveTypeId = await ensureLeaveType(session.tenantId, leaveCode);
+
+  const existingPending = await d1First<{ id: string }>(
+    `SELECT id FROM leave_requests
+     WHERE tenant_id = ? AND employee_id = ? AND leave_type_id = ?
+       AND start_date = ? AND end_date = ? AND status = 'pending'
+     LIMIT 1`,
+    [session.tenantId, session.id, leaveTypeId, startDate, endDate]
+  );
+  if (existingPending) {
+    const isHr = session.role === "hr_admin" || session.role === "super_admin";
+    const leaves = await listLeavesForSession(session.tenantId, session.id, isHr);
+    return NextResponse.json({ ok: true, id: existingPending.id, leaves, deduplicated: true });
+  }
+
   const id = `lv-${crypto.randomUUID().slice(0, 8)}`;
 
   await d1Run(

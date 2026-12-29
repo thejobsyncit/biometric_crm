@@ -106,6 +106,8 @@ export async function POST(request: Request) {
     departmentId?: string;
     designation?: string;
     role?: UserRole;
+    payType?: "full_time" | "intern";
+    monthlySalary?: number;
     deviceUserId?: string | null;
     tempPassword?: string;
   };
@@ -193,8 +195,21 @@ export async function POST(request: Request) {
     ]
   );
 
-  // Automatic GoJobSync Payroll Enrollment (Intern ₹7,000 vs Full-Time ₹25,000 CTC)
-  const defStruct = createDefaultStructure(requestedRole, designation);
+  // Automatic The JobSync Payroll Enrollment (Intern ₹7,000 vs Full-Time ₹25,000 CTC)
+  const effectiveDesignation =
+    body.payType === "intern" && !body.designation?.trim() ? "Intern" : designation;
+  const defStruct = createDefaultStructure(requestedRole, effectiveDesignation);
+  if (body.payType === "intern") {
+    defStruct.payType = "intern";
+    defStruct.monthlyStipend = Math.max(0, Number(body.monthlySalary ?? 7000));
+    defStruct.enablePf = false;
+    defStruct.enableEsi = false;
+    defStruct.employeeLwf = 0;
+    defStruct.employerLwf = 0;
+    defStruct.professionalTax = 0;
+  } else if (body.monthlySalary && Number(body.monthlySalary) > 0) {
+    defStruct.monthlyCtc = Number(body.monthlySalary);
+  }
   const defBreak = computeCtcBreakdown(defStruct);
   await d1Run(
     `INSERT OR IGNORE INTO payroll_profiles (

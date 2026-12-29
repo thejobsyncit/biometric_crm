@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useActionLock } from "@/lib/hooks/useActionLock";
 import {
   CLOUD_DB_PROVIDERS,
   getCloudProviderMeta,
@@ -102,6 +103,7 @@ export default function SaaSPlatformAdminPage() {
   const [dbEndpointUrl, setDbEndpointUrl] = useState("");
   const [dbApiToken, setDbApiToken] = useState("");
   const [registering, setRegistering] = useState(false);
+  const { isBusy, runLocked } = useActionLock();
   const [registerMsg, setRegisterMsg] = useState<{
     type: "success" | "error";
     text: string;
@@ -338,64 +340,70 @@ export default function SaaSPlatformAdminPage() {
   async function updateLimit(id: string) {
     const val = Number(limitDrafts[id]);
     if (!Number.isInteger(val) || val < 1) return;
-    await fetch("/api/provider/companies", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, maxEmployees: val }),
+    await runLocked(`limit-${id}`, async () => {
+      await fetch("/api/provider/companies", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, maxEmployees: val }),
+      });
+      setNotice(`Updated employee limit to ${val} (existing records preserved).`);
+      await load();
     });
-    setNotice(`Updated employee limit to ${val} (existing records preserved).`);
-    load();
   }
 
   async function updateStatus(id: string, status: "active" | "suspended") {
-    await fetch("/api/provider/companies", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, status }),
+    await runLocked(`status-${id}`, async () => {
+      await fetch("/api/provider/companies", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status }),
+      });
+      setNotice(`Company status changed to ${status}.`);
+      await load();
     });
-    setNotice(`Company status changed to ${status}.`);
-    load();
   }
 
   async function runDbAction(
     tenantId: string,
     action: "health_check" | "reconcile_usage" | "sync_to_company_db"
   ) {
-    const res = await fetch("/api/provider/databases", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, tenantId }),
+    await runLocked(`${action}-${tenantId}`, async () => {
+      const res = await fetch("/api/provider/databases", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, tenantId }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        connectionStatus?: string;
+        latencyMs?: number;
+        reconciledCount?: number;
+        retriedEvents?: number;
+        syncedCounts?: Record<string, number>;
+        errors?: string[];
+      };
+      if (action === "sync_to_company_db") {
+        const counts = json.syncedCounts
+          ? Object.entries(json.syncedCounts)
+              .map(([k, v]) => `${k}: ${v}`)
+              .join(", ")
+          : "";
+        setNotice(
+          res.ok
+            ? `Synced records to Company DB! (${counts})`
+            : `Sync warning (${counts}): ${json.errors?.join(" | ") ?? "Check Supabase tables / API key permissions."}`
+        );
+        await load();
+        return;
+      }
+      if (res.ok) {
+        setNotice(
+          action === "health_check"
+            ? `DB Health: ${json.connectionStatus} (${json.latencyMs}ms)`
+            : `Reconciled ${json.reconciledCount} employee usage records (${json.retriedEvents} failed syncs recovered).`
+        );
+        await load();
+      }
     });
-    const json = (await res.json().catch(() => ({}))) as {
-      connectionStatus?: string;
-      latencyMs?: number;
-      reconciledCount?: number;
-      retriedEvents?: number;
-      syncedCounts?: Record<string, number>;
-      errors?: string[];
-    };
-    if (action === "sync_to_company_db") {
-      const counts = json.syncedCounts
-        ? Object.entries(json.syncedCounts)
-            .map(([k, v]) => `${k}: ${v}`)
-            .join(", ")
-        : "";
-      setNotice(
-        res.ok
-          ? `Synced records to Company DB! (${counts})`
-          : `Sync warning (${counts}): ${json.errors?.join(" | ") ?? "Check Supabase tables / API key permissions."}`
-      );
-      load();
-      return;
-    }
-    if (res.ok) {
-      setNotice(
-        action === "health_check"
-          ? `DB Health: ${json.connectionStatus} (${json.latencyMs}ms)`
-          : `Reconciled ${json.reconciledCount} employee usage records (${json.retriedEvents} failed syncs recovered).`
-      );
-      load();
-    }
   }
 
   async function decideCapacity(id: string, action: "approve" | "reject") {
@@ -542,52 +550,58 @@ export default function SaaSPlatformAdminPage() {
                     />
                     <button
                       type="button"
+                      disabled={isBusy(`limit-${c.id}`)}
                       onClick={() => updateLimit(c.id)}
-                      className="px-2 h-7 rounded bg-slate-900 text-white text-[11px] font-semibold"
+                      className="inline-flex items-center justify-center min-w-[38px] px-2 h-7 rounded bg-slate-900 text-white text-[11px] font-semibold disabled:opacity-75"
                     >
-                      Set
+                      {isBusy(`limit-${c.id}`) ? <BtnSpinner /> : "Set"}
                     </button>
                   </div>
                 </td>
                 <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
                   <button
                     type="button"
+                    disabled={isBusy(`health_check-${c.id}`)}
                     onClick={() => runDbAction(c.id, "health_check")}
-                    className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold"
+                    className="inline-flex items-center justify-center min-w-[58px] px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold disabled:opacity-75"
                   >
-                    Ping DB
+                    {isBusy(`health_check-${c.id}`) ? <BtnSpinner /> : "Ping DB"}
                   </button>
                   <button
                     type="button"
+                    disabled={isBusy(`reconcile_usage-${c.id}`)}
                     onClick={() => runDbAction(c.id, "reconcile_usage")}
-                    className="px-2 py-1 rounded bg-sky-50 hover:bg-sky-100 text-[#057B95] text-[11px] font-semibold"
+                    className="inline-flex items-center justify-center min-w-[66px] px-2 py-1 rounded bg-sky-50 hover:bg-sky-100 text-[#057B95] text-[11px] font-semibold disabled:opacity-75"
                   >
-                    Reconcile
+                    {isBusy(`reconcile_usage-${c.id}`) ? <BtnSpinner /> : "Reconcile"}
                   </button>
                   {c.db_mode === "company_owned" && (
                     <button
                       type="button"
+                      disabled={isBusy(`sync_to_company_db-${c.id}`)}
                       onClick={() => runDbAction(c.id, "sync_to_company_db")}
-                      className="px-2 py-1 rounded bg-purple-100 hover:bg-purple-200 text-purple-800 text-[11px] font-semibold"
+                      className="inline-flex items-center justify-center min-w-[58px] px-2 py-1 rounded bg-purple-100 hover:bg-purple-200 text-purple-800 text-[11px] font-semibold disabled:opacity-75"
                     >
-                      Sync DB
+                      {isBusy(`sync_to_company_db-${c.id}`) ? <BtnSpinner /> : "Sync DB"}
                     </button>
                   )}
                   {c.status === "active" ? (
                     <button
                       type="button"
+                      disabled={isBusy(`status-${c.id}`)}
                       onClick={() => updateStatus(c.id, "suspended")}
-                      className="px-2 py-1 rounded bg-rose-50 text-rose-700 text-[11px] font-semibold"
+                      className="inline-flex items-center justify-center min-w-[60px] px-2 py-1 rounded bg-rose-50 text-rose-700 text-[11px] font-semibold disabled:opacity-75"
                     >
-                      Suspend
+                      {isBusy(`status-${c.id}`) ? <BtnSpinner /> : "Suspend"}
                     </button>
                   ) : (
                     <button
                       type="button"
+                      disabled={isBusy(`status-${c.id}`)}
                       onClick={() => updateStatus(c.id, "active")}
-                      className="px-2 py-1 rounded bg-emerald-50 text-emerald-700 text-[11px] font-semibold"
+                      className="inline-flex items-center justify-center min-w-[60px] px-2 py-1 rounded bg-emerald-50 text-emerald-700 text-[11px] font-semibold disabled:opacity-75"
                     >
-                      Activate
+                      {isBusy(`status-${c.id}`) ? <BtnSpinner /> : "Activate"}
                     </button>
                   )}
                 </td>
@@ -955,6 +969,31 @@ export default function SaaSPlatformAdminPage() {
         </div>
       )}
     </div>
+  );
+}
+
+function BtnSpinner() {
+  return (
+    <svg
+      className="h-3 w-3 animate-spin"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-85"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"
+      />
+    </svg>
   );
 }
 

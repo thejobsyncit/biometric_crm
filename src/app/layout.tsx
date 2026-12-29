@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "GoJobSync Biometric CRM",
+  title: "The JobSync Biometric CRM",
   description: "Multi-tenant Biometric Attendance, Leave & Payroll SaaS Platform",
 };
 

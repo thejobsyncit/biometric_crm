@@ -104,6 +104,34 @@ export async function GET(request: Request) {
   if ("error" in auth) return auth.error;
   const { session } = auth;
 
+  const breakdownEmployeeId = url.searchParams.get("breakdownEmployeeId")?.trim();
+  const breakdownMonthKey = url.searchParams.get("monthKey")?.trim();
+  if (breakdownEmployeeId && breakdownMonthKey) {
+    const days = await d1All<{
+      shift_date: string;
+      status: string;
+      check_in_at: string | null;
+      check_out_at: string | null;
+      late_by_mins: number;
+      total_break_mins: number;
+      net_work_mins: number;
+      shift_start: string | null;
+    }>(
+      `SELECT a.shift_date, a.status, a.check_in_at, a.check_out_at,
+              COALESCE(a.late_by_mins, 0) AS late_by_mins,
+              COALESCE(a.total_break_mins, 0) AS total_break_mins,
+              COALESCE(a.net_work_mins, 0) AS net_work_mins,
+              COALESCE(s.start_time, e.shift_start, '09:30') AS shift_start
+       FROM attendance_daily a
+       JOIN employees e ON e.id = a.employee_id
+       LEFT JOIN shifts s ON s.id = COALESCE(a.shift_id, e.shift_id)
+       WHERE a.tenant_id = ? AND a.employee_id = ? AND a.shift_date LIKE ?
+       ORDER BY a.shift_date ASC`,
+      [session.tenantId, breakdownEmployeeId, `${breakdownMonthKey}%`]
+    );
+    return NextResponse.json({ days });
+  }
+
   const [rawProfiles, runs, payslips] = await Promise.all([
     d1All<ProfileRow>(
       `SELECT e.id AS employee_id, e.employee_code, e.full_name, e.department, e.designation,

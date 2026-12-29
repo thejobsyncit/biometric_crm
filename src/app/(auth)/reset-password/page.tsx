@@ -58,7 +58,7 @@ export default function ResetPasswordPage() {
             Reset Temporary Password
           </h1>
           <p className="mt-2 text-sm text-gray-600">
-            Set a new password to activate your GoJobSync CRM workspace.
+            Set a new password to activate your The JobSync CRM workspace.
           </p>
         </div>
 
