@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { INITIAL_ATTENDANCE } from '@/lib/crm-types';
+import { formatDisplayDate, formatDurationMins, formatIstTime } from '@/lib/time/ist';
 
 export default function EmployeeAttendancePage() {
   const [records, setRecords] = useState(INITIAL_ATTENDANCE);
@@ -9,6 +10,12 @@ export default function EmployeeAttendancePage() {
   const [requestedOut, setRequestedOut] = useState('18:00');
   const [reason, setReason] = useState('');
   const [submittedDates, setSubmittedDates] = useState<string[]>([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     fetch('/api/attendance')
@@ -78,22 +85,34 @@ export default function EmployeeAttendancePage() {
                 return (
                   <tr key={row.id} className="hover:bg-[#F8FAFC]/60 transition-colors">
                     <td className="px-5 py-3.5 font-semibold text-[#071F45] tabular-nums">
-                      {row.shiftDate}
+                      {formatDisplayDate(row.shiftDate)}
                     </td>
                     <td className="px-5 py-3.5 text-[#1E293B] tabular-nums">
-                      {row.checkInAt ?? '—'}
+                      {row.checkInAt ? `${formatIstTime(row.checkInAt)} IST` : '—'}
                     </td>
                     <td className="px-5 py-3.5 text-[#475569] tabular-nums">
-                      {row.checkOutAt ?? 'Missing'}
+                      {row.checkOutAt ? `${formatIstTime(row.checkOutAt)} IST` : 'Missing'}
                     </td>
                     <td className="px-5 py-3.5">
                       <span className="px-2 py-0.5 rounded-md bg-[#F3F4F6] text-[11px] font-semibold uppercase tracking-wide font-mono text-[#475569]">
                         {row.verifyMode}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5 text-[#475569] tabular-nums">{row.totalBreakMins}m</td>
+                    <td className="px-5 py-3.5 text-[#475569] tabular-nums">{formatDurationMins(row.totalBreakMins)}</td>
                     <td className="px-5 py-3.5 font-semibold text-[#1E293B] tabular-nums">
-                      {Math.floor(row.netWorkMins / 60)}h {row.netWorkMins % 60}m
+                      {row.checkInAt && !row.checkOutAt
+                        ? (() => {
+                            const secs = Math.max(0, Math.floor((nowMs - new Date(row.checkInAt).getTime()) / 1000));
+                            const h = Math.floor(secs / 3600);
+                            const m = Math.floor((secs % 3600) / 60);
+                            const s = secs % 60;
+                            return (
+                              <span className="text-emerald-700">
+                                {String(h).padStart(2, '0')}h {String(m).padStart(2, '0')}m {String(s).padStart(2, '0')}s
+                              </span>
+                            );
+                          })()
+                        : formatDurationMins(row.netWorkMins)}
                     </td>
                     <td className="px-5 py-3.5">
                       <span

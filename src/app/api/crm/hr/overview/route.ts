@@ -22,9 +22,9 @@ export async function GET(request: Request) {
                  ORDER BY m.created_at DESC LIMIT 1) AS device_user_id
          FROM employees e
          LEFT JOIN shifts s ON s.id = e.shift_id
-         WHERE e.tenant_id = ?
+         WHERE e.tenant_id = ? AND (? != 'hr_admin' OR e.role != 'super_admin')
          ORDER BY e.created_at DESC`,
-        [session.tenantId]
+        [session.tenantId, session.role]
       ),
       d1All(
         `SELECT id, name, code, manager_id FROM departments WHERE tenant_id = ? ORDER BY name ASC`,
@@ -39,9 +39,9 @@ export async function GET(request: Request) {
                 a.check_in_at, a.check_out_at, a.check_in_verify_mode, a.late_by_mins, a.net_work_mins, a.status
          FROM attendance_daily a
          JOIN employees e ON e.id = a.employee_id
-         WHERE a.tenant_id = ? AND a.shift_date = ?
+         WHERE a.tenant_id = ? AND a.shift_date = ? AND (? != 'hr_admin' OR e.role != 'super_admin')
          ORDER BY a.check_in_at DESC`,
-        [session.tenantId, dateParam]
+        [session.tenantId, dateParam, session.role]
       ),
       d1All(
         `SELECT p.id, p.device_user_id, p.captured_at, p.verify_mode, p.hardware_status_code,
@@ -49,10 +49,10 @@ export async function GET(request: Request) {
          FROM raw_biometric_punches p
          JOIN biometric_devices d ON d.id = p.device_id
          LEFT JOIN employees e ON e.id = p.employee_id
-         WHERE p.tenant_id = ?
+         WHERE p.tenant_id = ? AND (? != 'hr_admin' OR COALESCE(e.role, 'employee') != 'super_admin')
          ORDER BY p.captured_at DESC
          LIMIT 30`,
-        [session.tenantId]
+        [session.tenantId, session.role]
       ),
       d1All(
         `SELECT lr.id, lr.employee_id, e.employee_code, e.full_name, e.department,

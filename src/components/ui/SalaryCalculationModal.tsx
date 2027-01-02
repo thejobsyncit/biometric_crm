@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatIstTime } from "@/lib/time/ist";
+import { formatDisplayDate, formatIstTime } from "@/lib/time/ist";
 
 export interface CalcPayslipItem {
   id: string;
@@ -85,10 +85,17 @@ export function SalaryCalculationModal({
       .catch(() => {});
   }, [payslip.employee_id, payslip.month_key]);
 
-  const calDays = Math.max(1, payslip.calendar_days || 30);
+  const isRange = payslip.month_key.includes(" to ");
+  const rangeMonthCalDays = isRange
+    ? (() => {
+        const [y, m] = payslip.month_key.slice(0, 7).split("-").map(Number);
+        return y && m ? new Date(Date.UTC(y, m, 0)).getUTCDate() : 30;
+      })()
+    : 0;
+  const calDays = Math.max(1, isRange ? rangeMonthCalDays : payslip.calendar_days || 30);
   const isIntern = payslip.pay_type === "intern";
   const isProRata = Boolean(payslip.prorata_enabled);
-  const baseMonthly = isIntern ? payslip.monthly_ctc : payslip.gross_salary;
+  const baseMonthly = payslip.monthly_ctc || payslip.gross_salary;
   const dailyRate = baseMonthly / calDays;
   const hourlyRate = dailyRate / 8;
   const halfRate = dailyRate / 2;
@@ -128,7 +135,7 @@ export function SalaryCalculationModal({
               Salary Calculation — {payslip.full_name ?? "Employee"}
             </h3>
             <p className="text-xs text-[#64748B]">
-              {payslip.month_key} · {calDays} Calendar Days ·{" "}
+              {formatDisplayDate(payslip.month_key)} · {calDays} Calendar Days ·{" "}
               {isIntern ? "Intern Stipend" : "Full-Time CTC"}
             </p>
           </div>
@@ -159,8 +166,7 @@ export function SalaryCalculationModal({
           </p>
           <p className="text-[#054F6B]">
             <span className="font-semibold">2. Attendance Earnings:</span> Paid Days ={" "}
-            <strong>{payslip.paid_days}d / {calDays}d</strong>
-            {payslip.paid_sundays > 0 ? ` (incl. ${payslip.paid_sundays} Sun)` : ""} → Daily{" "}
+            <strong>{payslip.paid_days}d / {calDays}d</strong> → Daily{" "}
             {inr(dailyRate)} × {payslip.paid_days}d ={" "}
             <strong className="text-emerald-700">{inr(earnedGross)} Earned</strong>
           </p>
@@ -175,7 +181,7 @@ export function SalaryCalculationModal({
         <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4 space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold text-[#071F45] text-[13px]">
-              Attendance Date &amp; Time Breakdown ({payslip.month_key})
+              Attendance Date &amp; Time Breakdown ({formatDisplayDate(payslip.month_key)})
             </span>
             <div className="flex gap-1.5">
               <button
@@ -239,7 +245,7 @@ export function SalaryCalculationModal({
                     const extraBrk = Math.max(0, (d.total_break_mins ?? 0) - 60);
                     return (
                       <tr key={d.shift_date}>
-                        <td className="px-3 py-2 font-mono font-semibold">{d.shift_date}</td>
+                        <td className="px-3 py-2 font-mono font-semibold">{formatDisplayDate(d.shift_date)}</td>
                         <td className="px-3 py-2">
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${

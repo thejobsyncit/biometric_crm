@@ -75,3 +75,43 @@ export function istDateTimeToUtcIso(
     ? new Date(`${shiftDate}T${cleanTime}Z`).toISOString()
     : d.toISOString();
 }
+
+/**
+ * Formats a minute duration cleanly: once 60+ minutes, displays as hours and minutes (e.g. "1h 15m"),
+ * otherwise displays in minutes (e.g. "45m").
+ */
+export function formatDurationMins(mins: number | null | undefined): string {
+  const total = Math.max(0, Math.round(Number(mins ?? 0)));
+  if (total >= 60) {
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }
+  return `${total}m`;
+}
+
+/**
+ * Formats YYYY-MM-DD -> DD-MM-YYYY, YYYY-MM -> MM-YYYY,
+ * or "YYYY-MM-DD to YYYY-MM-DD" -> "DD-MM-YYYY to DD-MM-YYYY".
+ */
+export function formatDisplayDate(
+  value: string | null | undefined,
+  fallback = "—"
+): string {
+  if (!value) return fallback;
+  const trimmed = value.trim();
+  if (!trimmed) return fallback;
+  if (trimmed.includes(" to ")) {
+    const [from, to] = trimmed.split(" to ").map((s) => formatDisplayDate(s, s));
+    return `${from} to ${to}`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    const [y, m, d] = trimmed.slice(0, 10).split("-");
+    return `${d}-${m}-${y}`;
+  }
+  if (/^\d{4}-\d{2}$/.test(trimmed)) {
+    const [y, m] = trimmed.split("-");
+    return `${m}-${y}`;
+  }
+  return trimmed;
+}

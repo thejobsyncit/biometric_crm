@@ -249,10 +249,15 @@ export async function POST(request: Request) {
       const checkOutMs = new Date(event.capturedAt).getTime();
       const grossMins = Math.max(0, Math.round((checkOutMs - checkInMs) / 60000));
       const netMins = Math.max(0, grossMins - (existingDaily.total_break_mins ?? 0));
+      const isGojobsyncSat =
+        device.tenant_id === "ten-0003-2aca" &&
+        new Date(`${shiftDate}T00:00:00Z`).getUTCDay() === 6;
+      const fullDayThreshold = isGojobsyncSat ? 360 : 420;
+      const halfDayMinThreshold = isGojobsyncSat ? 180 : 240;
       const status = approvedLeave
         ? "leave_conflict"
-        : netMins >= 240
-          ? netMins >= 420
+        : netMins >= halfDayMinThreshold
+          ? netMins >= fullDayThreshold
             ? "present"
             : "half_day"
           : "present";

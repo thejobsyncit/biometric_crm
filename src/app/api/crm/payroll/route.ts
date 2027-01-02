@@ -104,9 +104,136 @@ export async function GET(request: Request) {
   if ("error" in auth) return auth.error;
   const { session } = auth;
 
+  const archiveMode = url.searchParams.get("archive") === "1";
+  if (archiveMode) {
+    const monthsParam = (url.searchParams.get("months") ?? "6").trim().toLowerCase();
+    const customFrom = (url.searchParams.get("fromDate") ?? "").trim();
+    const customTo = (url.searchParams.get("toDate") ?? "").trim();
+    const fromMonthParam = (url.searchParams.get("fromMonth") ?? "").trim();
+    const toMonthParam = (url.searchParams.get("toMonth") ?? "").trim();
+    const isCustomRange = Boolean(customFrom && customTo && monthsParam === "custom");
+    const isMonthRange = Boolean(fromMonthParam && toMonthParam && monthsParam === "monthrange");
+
+    const todayStr = getIstDateString();
+    const nowKey = getIstMonthKey();
+    let cutoffMonth = "0000-00";
+    let endMonth = "9999-12";
+    let periodFrom = "All Time";
+    let periodTo = todayStr;
+
+    if (isCustomRange) {
+      cutoffMonth = customFrom.slice(0, 7);
+      endMonth = customTo.slice(0, 7);
+      periodFrom = customFrom;
+      periodTo = customTo;
+    } else if (isMonthRange) {
+      cutoffMonth = fromMonthParam;
+      endMonth = toMonthParam;
+      const [ey, em] = toMonthParam.split("-").map(Number);
+      const endDays = ey && em ? new Date(Date.UTC(ey, em, 0)).getUTCDate() : 30;
+      periodFrom = `${fromMonthParam}-01`;
+      periodTo = `${toMonthParam}-${String(endDays).padStart(2, "0")}`;
+    } else if (monthsParam !== "all") {
+      const mCount = Math.max(1, Number.parseInt(monthsParam, 10) || 6);
+      const [y, m] = nowKey.split("-").map(Number);
+      const d = new Date(Date.UTC(y, m - 1 - (mCount - 1), 1));
+      cutoffMonth = d.toISOString().slice(0, 7);
+      endMonth = nowKey;
+      periodFrom = `${cutoffMonth}-01`;
+      periodTo = todayStr;
+    }
+
+    const [allEmployees, archivePayslips, attSummary] = await Promise.all([
+      d1All<{
+        id: string;
+        employee_code: string;
+        full_name: string;
+        department: string | null;
+        designation: string | null;
+        role: string;
+        is_active: number;
+        exited_on: string | null;
+      }>(
+        `SELECT id, employee_code, full_name, department, designation, role, is_active, exited_on
+         FROM employees
+         WHERE tenant_id = ? AND (? != 'hr_admin' OR role != 'super_admin')
+         ORDER BY is_active DESC, employee_code ASC`,
+        [session.tenantId, session.role]
+      ),
+      d1All(
+        `SELECT ${PAYSLIP_SELECT}, e.is_active, e.exited_on
+         FROM payslips ps
+         JOIN employees e ON e.id = ps.employee_id
+         WHERE ps.tenant_id = ?
+           AND (? != 'hr_admin' OR e.role != 'super_admin')
+           AND substr(ps.month_key, 1, 7) >= ?
+           AND substr(ps.month_key, 1, 7) <= ?
+         ORDER BY ps.month_key DESC, e.employee_code ASC`,
+        [session.tenantId, session.role, cutoffMonth, endMonth]
+      ),
+      d1All<{ employee_id: string; total_mins: number }>(
+        isCustomRange
+          ? `SELECT employee_id, COALESCE(SUM(net_work_mins), 0) AS total_mins
+             FROM attendance_daily
+             WHERE tenant_id = ? AND shift_date >= ? AND shift_date <= ?
+             GROUP BY employee_id`
+          : `SELECT employee_id, COALESCE(SUM(net_work_mins), 0) AS total_mins
+             FROM attendance_daily
+             WHERE tenant_id = ? AND substr(shift_date, 1, 7) >= ?
+             GROUP BY employee_id`,
+        isCustomRange
+          ? [session.tenantId, customFrom, customTo]
+          : [session.tenantId, cutoffMonth]
+      ),
+    ]);
+
+    const hoursByEmp = new Map(attSummary.map((r) => [r.employee_id, round2(r.total_mins / 60)]));
+    const payslipsByEmp = new Map<string, Array<Record<string, unknown>>>();
+    for (const p of archivePayslips as Array<Record<string, unknown>>) {
+      const empId = String(p.employee_id ?? "");
+      const list = payslipsByEmp.get(empId) ?? [];
+      list.push(p);
+      payslipsByEmp.set(empId, list);
+    }
+
+    const summaryRows = allEmployees.map((emp) => {
+      const list = payslipsByEmp.get(emp.id) ?? [];
+      const totalPaidDays = round2(list.reduce((s, p) => s + Number(p.paid_days ?? 0), 0));
+      const totalLopDays = round2(
+        list.reduce((s, p) => s + Number(p.absent_days ?? 0) + Number(p.half_days ?? 0) * 0.5, 0)
+      );
+      const totalNetSalary = round2(list.reduce((s, p) => s + Number(p.net_salary ?? 0), 0));
+      return {
+        employee_id: emp.id,
+        employee_code: emp.employee_code,
+        full_name: emp.full_name,
+        department: emp.department ?? "Operations",
+        designation: emp.designation,
+        is_active: emp.is_active === 1,
+        exited_on: emp.exited_on,
+        payable_days: totalPaidDays,
+        lop_days: totalLopDays,
+        net_hours: hoursByEmp.get(emp.id) ?? 0,
+        total_net_salary: totalNetSalary,
+        payslip_count: list.length,
+      };
+    });
+
+    return NextResponse.json({
+      months: monthsParam,
+      cutoffMonth,
+      periodFrom,
+      periodTo,
+      summaryRows,
+      payslips: archivePayslips,
+    });
+  }
+
   const breakdownEmployeeId = url.searchParams.get("breakdownEmployeeId")?.trim();
   const breakdownMonthKey = url.searchParams.get("monthKey")?.trim();
   if (breakdownEmployeeId && breakdownMonthKey) {
+    const isRange = breakdownMonthKey.includes(" to ");
+    const [fromD, toD] = isRange ? breakdownMonthKey.split(" to ").map((s) => s.trim()) : ["", ""];
     const days = await d1All<{
       shift_date: string;
       status: string;
@@ -125,9 +252,11 @@ export async function GET(request: Request) {
        FROM attendance_daily a
        JOIN employees e ON e.id = a.employee_id
        LEFT JOIN shifts s ON s.id = COALESCE(a.shift_id, e.shift_id)
-       WHERE a.tenant_id = ? AND a.employee_id = ? AND a.shift_date LIKE ?
+       WHERE a.tenant_id = ? AND a.employee_id = ? AND ${isRange ? "a.shift_date >= ? AND a.shift_date <= ?" : "a.shift_date LIKE ?"}
        ORDER BY a.shift_date ASC`,
-      [session.tenantId, breakdownEmployeeId, `${breakdownMonthKey}%`]
+      isRange
+        ? [session.tenantId, breakdownEmployeeId, fromD, toD]
+        : [session.tenantId, breakdownEmployeeId, `${breakdownMonthKey}%`]
     );
     return NextResponse.json({ days });
   }
@@ -144,9 +273,9 @@ export async function GET(request: Request) {
               pp.bank_account_last4, COALESCE(pp.currency, 'INR') AS currency
        FROM employees e
        LEFT JOIN payroll_profiles pp ON pp.employee_id = e.id AND pp.tenant_id = e.tenant_id
-       WHERE e.tenant_id = ? AND e.is_active = 1
+       WHERE e.tenant_id = ? AND e.is_active = 1 AND (? != 'hr_admin' OR e.role != 'super_admin')
        ORDER BY e.employee_code ASC`,
-      [session.tenantId]
+      [session.tenantId, session.role]
     ),
     d1All(
       `SELECT id, month_key, status, total_employees, total_gross, total_deductions, total_net, generated_at
@@ -160,8 +289,12 @@ export async function GET(request: Request) {
        FROM payslips ps
        JOIN employees e ON e.id = ps.employee_id
        WHERE ps.tenant_id = ?
-       ORDER BY ps.month_key DESC, e.employee_code ASC`,
-      [session.tenantId]
+         AND (? != 'hr_admin' OR e.role != 'super_admin')
+         AND ps.payroll_run_id = (
+           SELECT id FROM payroll_runs WHERE tenant_id = ? ORDER BY generated_at DESC LIMIT 1
+         )
+       ORDER BY e.employee_code ASC`,
+      [session.tenantId, session.role, session.tenantId]
     ),
   ]);
 
@@ -211,6 +344,8 @@ export async function POST(request: Request) {
     bankAccountLast4?: string;
     // run_payroll
     monthKey?: string;
+    fromDate?: string;
+    toDate?: string;
     prorataEnabled?: boolean;
     // override_payslip
     payslipId?: string;
@@ -247,6 +382,9 @@ export async function POST(request: Request) {
     );
     if (!emp) {
       return NextResponse.json({ error: "Employee not found in your company." }, { status: 404 });
+    }
+    if (session.role === "hr_admin" && emp.role === "super_admin") {
+      return NextResponse.json({ error: "Forbidden: HR Admin cannot modify Company Super Admin salary structure." }, { status: 403 });
     }
 
     const def = createDefaultStructure(emp.role, emp.designation);
@@ -317,7 +455,7 @@ export async function POST(request: Request) {
         structure.employerLwf,
         structure.professionalTax,
         structure.workingHoursPerDay,
-        structure.defaultOtRate ?? null,
+        structure.defaultOtRate ?? 0,
         breakdown.basicDa,
         breakdown.hra,
         round2(breakdown.medicalTravel + breakdown.specialAllowance),
@@ -422,10 +560,26 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, bonus, otherDeductions, netSalary });
   }
 
-  // 3. Run Monthly GoJobSync Payroll for ALL Active Employees (auto-enrolled!)
-  const monthKey = (body.monthKey ?? getIstMonthKey()).trim();
+  // 3. Run Monthly or Date-to-Date GoJobSync Payroll for ALL Active Employees (auto-enrolled!)
+  const rawFromDate = (body.fromDate ?? "").trim();
+  const rawToDate = (body.toDate ?? "").trim();
+  const isRangeMode = Boolean(rawFromDate && rawToDate);
+  if (isRangeMode && rawFromDate > rawToDate) {
+    return NextResponse.json({ error: "From date must be on or before To date." }, { status: 400 });
+  }
+
+  const monthKey = isRangeMode ? rawFromDate.slice(0, 7) : (body.monthKey ?? getIstMonthKey()).trim();
+  const periodKey = isRangeMode ? `${rawFromDate} to ${rawToDate}` : monthKey;
   const prorataEnabled = Boolean(body.prorataEnabled);
   const calendarDays = getCalendarDaysInMonth(monthKey);
+  const rangeStart = isRangeMode ? rawFromDate : `${monthKey}-01`;
+  const rangeEnd = isRangeMode ? rawToDate : `${monthKey}-${String(calendarDays).padStart(2, "0")}`;
+  const rangeDays = isRangeMode
+    ? Math.floor(
+        (new Date(`${rangeEnd}T00:00:00Z`).getTime() - new Date(`${rangeStart}T00:00:00Z`).getTime()) /
+          86400000
+      ) + 1
+    : calendarDays;
   const todayStr = getIstDateString();
 
   const [staffRows, holidayRows, policyRow] = await Promise.all([
@@ -440,13 +594,13 @@ export async function POST(request: Request) {
               pp.bank_account_last4, COALESCE(pp.currency, 'INR') AS currency
        FROM employees e
        LEFT JOIN payroll_profiles pp ON pp.employee_id = e.id AND pp.tenant_id = e.tenant_id
-       WHERE e.tenant_id = ? AND e.is_active = 1
+       WHERE e.tenant_id = ? AND e.is_active = 1 AND (? != 'hr_admin' OR e.role != 'super_admin')
        ORDER BY e.employee_code ASC`,
-      [session.tenantId]
+      [session.tenantId, session.role]
     ),
     d1All<{ holiday_date: string }>(
-      `SELECT holiday_date FROM company_holidays WHERE tenant_id = ? AND holiday_date LIKE ?`,
-      [session.tenantId, `${monthKey}%`]
+      `SELECT holiday_date FROM company_holidays WHERE tenant_id = ? AND holiday_date >= ? AND holiday_date <= ?`,
+      [session.tenantId, rangeStart, rangeEnd]
     ),
     d1First<{
       paid_sundays_rule: string | null;
@@ -467,17 +621,17 @@ export async function POST(request: Request) {
 
   await d1Run(`DELETE FROM payslips WHERE tenant_id = ? AND month_key = ?`, [
     session.tenantId,
-    monthKey,
+    periodKey,
   ]);
   await d1Run(`DELETE FROM payroll_runs WHERE tenant_id = ? AND month_key = ?`, [
     session.tenantId,
-    monthKey,
+    periodKey,
   ]);
 
   await d1Run(
     `INSERT INTO payroll_runs (id, tenant_id, month_key, status, total_employees, generated_by)
      VALUES (?, ?, ?, 'finalized', ?, ?)`,
-    [runId, session.tenantId, monthKey, staffRows.length, session.id]
+    [runId, session.tenantId, periodKey, staffRows.length, session.id]
   );
 
   let totalGross = 0;
@@ -505,16 +659,16 @@ export async function POST(request: Request) {
       }>(
         `SELECT shift_date, status, net_work_mins, late_by_mins, total_break_mins
          FROM attendance_daily
-         WHERE tenant_id = ? AND employee_id = ? AND shift_date LIKE ?`,
-        [session.tenantId, emp.employee_id, `${monthKey}%`]
+         WHERE tenant_id = ? AND employee_id = ? AND shift_date >= ? AND shift_date <= ?`,
+        [session.tenantId, emp.employee_id, rangeStart, rangeEnd]
       ),
       d1All<{ start_date: string; end_date: string; total_days: number; is_paid: number }>(
         `SELECT lr.start_date, lr.end_date, lr.total_days, lt.is_paid
          FROM leave_requests lr
          JOIN leave_types lt ON lt.id = lr.leave_type_id
          WHERE lr.tenant_id = ? AND lr.employee_id = ? AND lr.status = 'approved'
-           AND (lr.start_date LIKE ? OR lr.end_date LIKE ?)`,
-        [session.tenantId, emp.employee_id, `${monthKey}%`, `${monthKey}%`]
+           AND lr.start_date <= ? AND lr.end_date >= ?`,
+        [session.tenantId, emp.employee_id, rangeEnd, rangeStart]
       ),
     ]);
 
@@ -522,16 +676,20 @@ export async function POST(request: Request) {
     let paidLeaveDays = 0;
     let unpaidLeaveDays = 0;
     for (const lv of approvedLeaves) {
-      if (lv.is_paid) paidLeaveDays += Number(lv.total_days || 0);
-      else unpaidLeaveDays += Number(lv.total_days || 0);
-      // Expand dates within month
+      // Expand dates within [rangeStart, rangeEnd]
       const cur = new Date(`${lv.start_date}T00:00:00Z`);
       const end = new Date(`${lv.end_date}T00:00:00Z`);
+      let daysInRange = 0;
       while (cur <= end) {
         const ds = cur.toISOString().slice(0, 10);
-        if (ds.startsWith(monthKey)) approvedLeaveDates.add(ds);
+        if (ds >= rangeStart && ds <= rangeEnd) {
+          approvedLeaveDates.add(ds);
+          daysInRange += 1;
+        }
         cur.setUTCDate(cur.getUTCDate() + 1);
       }
+      if (lv.is_paid) paidLeaveDays += daysInRange;
+      else unpaidLeaveDays += daysInRange;
     }
 
     const dailyPoints = attRows.map((a) => ({
@@ -555,22 +713,58 @@ export async function POST(request: Request) {
         ? earliestAttDate
         : emp.joined_on;
 
-    const missedWorkingDays = prorataEnabled
-      ? countMissedWorkingDays(
-          monthKey,
-          dailyPoints,
-          approvedLeaveDates,
-          holidayDates,
-          todayStr,
-          effectiveJoinedOn,
-          isExempt
-        )
-      : 0;
+    let missedWorkingDays = 0;
+    if (isRangeMode && !isExempt) {
+      const cur = new Date(`${rangeStart}T00:00:00Z`);
+      const endLimit = rangeEnd < todayStr ? rangeEnd : todayStr;
+      const end = new Date(`${endLimit}T00:00:00Z`);
+      const attDates = new Set(attRows.map((a) => a.shift_date));
+      while (cur <= end) {
+        const ds = cur.toISOString().slice(0, 10);
+        if (
+          cur.getUTCDay() !== 0 &&
+          !holidayDates.has(ds) &&
+          !approvedLeaveDates.has(ds) &&
+          !attDates.has(ds) &&
+          (!effectiveJoinedOn || ds >= effectiveJoinedOn)
+        ) {
+          missedWorkingDays += 1;
+        }
+        cur.setUTCDate(cur.getUTCDate() + 1);
+      }
+    } else {
+      missedWorkingDays = countMissedWorkingDays(
+        monthKey,
+        dailyPoints,
+        approvedLeaveDates,
+        holidayDates,
+        todayStr,
+        effectiveJoinedOn,
+        isExempt
+      );
+    }
     const totalAbsentDays = explicitAbsentDays + unpaidLeaveDays + missedWorkingDays;
 
     // For Interns or companies with 'always' paid Sundays: Sundays are never deducted
     let paidSundays = 0;
-    if (structure.payType === "intern" || policyRow?.paid_sundays_rule === "always") {
+    if (isRangeMode) {
+      const endLimit = rangeEnd < todayStr ? rangeEnd : todayStr;
+      if (presentDays > 0 || paidLeaveDays > 0 || halfDays > 0) {
+        const cur = new Date(`${rangeStart}T00:00:00Z`);
+        const end = new Date(`${endLimit}T00:00:00Z`);
+        const attMap = new Map(dailyPoints.map((d) => [d.date, d.status]));
+        while (cur <= end) {
+          if (cur.getUTCDay() === 0) {
+            const ds = cur.toISOString().slice(0, 10);
+            const st = attMap.get(ds);
+            if (structure.payType === "intern" || policyRow?.paid_sundays_rule === "always" || !st || st !== "absent") {
+              paidSundays += 1;
+            }
+          }
+          cur.setUTCDate(cur.getUTCDate() + 1);
+        }
+      }
+    } else if (structure.payType === "intern" || policyRow?.paid_sundays_rule === "always") {
       const [yStr, mStr] = monthKey.split("-");
       const yNum = Number(yStr);
       const mNum = Number(mStr);
@@ -589,17 +783,31 @@ export async function POST(request: Request) {
     const extraBreakMins = isExempt
       ? 0
       : attRows.reduce((s, a) => s + Math.max(0, (a.total_break_mins ?? 0) - 60), 0);
-    const otMins = attRows.reduce(
-      (s, a) => s + Math.max(0, (a.net_work_mins ?? 0) - (structure.workingHoursPerDay || 8) * 60),
-      0
-    );
+    const isGojobsync = session.tenantId === "ten-0003-2aca" || session.tenantCode === "TEN-0003";
+    const otMins = attRows.reduce((s, a) => {
+      const isSat = isGojobsync && new Date(`${a.shift_date}T00:00:00Z`).getUTCDay() === 6;
+      const expectedMins = (isSat ? 6 : structure.workingHoursPerDay || 8) * 60;
+      return s + Math.max(0, (a.net_work_mins ?? 0) - expectedMins);
+    }, 0);
     const approvedOtHours = round2(otMins / 60);
+
+    const attDateSet = new Set(attRows.map((a) => a.shift_date));
+    let paidHolidays = 0;
+    for (const hd of holidayDates) {
+      if (hd < rangeStart || hd > rangeEnd) continue;
+      if (effectiveJoinedOn && hd < effectiveJoinedOn) continue;
+      if (new Date(`${hd}T00:00:00Z`).getUTCDay() === 0) continue; // Sundays handled by paidSundays
+      if (attDateSet.has(hd) || approvedLeaveDates.has(hd)) continue;
+      paidHolidays += 1;
+    }
+
+    const rangeEffectivePresent = presentDays + paidLeaveDays + paidHolidays;
 
     const line = computePayrollLine({
       structure,
       calendarDays,
-      prorataEnabled,
-      presentDays: presentDays + paidLeaveDays,
+      prorataEnabled: isRangeMode ? true : prorataEnabled,
+      presentDays: rangeEffectivePresent,
       halfDays,
       absentDays: totalAbsentDays,
       paidSundays,
@@ -636,9 +844,9 @@ export async function POST(request: Request) {
         session.tenantId,
         runId,
         emp.employee_id,
-        monthKey,
+        periodKey,
         line.payType,
-        line.prorataEnabled ? 1 : 0,
+        (isRangeMode ? true : prorataEnabled) ? 1 : 0,
         line.calendarDays,
         line.calendarDays,
         line.paidDays,
@@ -689,15 +897,15 @@ export async function POST(request: Request) {
     action: "RUN_PAYROLL",
     entityType: "payroll_run",
     entityId: runId,
-    newValues: { monthKey, prorataEnabled, totalEmployees: staffRows.length, totalNet },
+    newValues: { monthKey: periodKey, prorataEnabled, totalEmployees: staffRows.length, totalNet },
   });
 
   return NextResponse.json({
     ok: true,
     runId,
-    monthKey,
+    monthKey: periodKey,
     prorataEnabled,
-    calendarDays,
+    calendarDays: rangeDays,
     totalEmployees: staffRows.length,
     totalGross,
     totalDeductions,

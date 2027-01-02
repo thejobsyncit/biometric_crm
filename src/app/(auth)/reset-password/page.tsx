@@ -78,7 +78,7 @@ export default function ResetPasswordPage() {
             value={newPassword}
             onChange={(event) => setNewPassword(event.target.value)}
             placeholder="Minimum 8 characters"
-            className="w-full rounded-md border border-gray-300 px-3 py-2 outline-none focus:border-[#057B95] focus:ring-2 focus:ring-[#057B95]/20"
+            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900 placeholder:text-gray-500 outline-none focus:border-[#057B95] focus:ring-2 focus:ring-[#057B95]/20"
           />
         </div>
 
@@ -98,7 +98,7 @@ export default function ResetPasswordPage() {
             value={confirmPassword}
             onChange={(event) => setConfirmPassword(event.target.value)}
             placeholder="Re-enter your new password"
-            className="w-full rounded-md border border-gray-300 px-3 py-2 outline-none focus:border-[#057B95] focus:ring-2 focus:ring-[#057B95]/20"
+            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900 placeholder:text-gray-500 outline-none focus:border-[#057B95] focus:ring-2 focus:ring-[#057B95]/20"
           />
         </div>
 
@@ -117,6 +117,17 @@ export default function ResetPasswordPage() {
           className="w-full rounded-md bg-[#057B95] px-4 py-2 font-semibold text-white hover:bg-[#04667C] disabled:opacity-60"
         >
           {submitting ? "Updating..." : "Save Password & Continue"}
+        </button>
+
+        <button
+          type="button"
+          onClick={async () => {
+            await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+            window.location.href = "/login";
+          }}
+          className="w-full rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+        >
+          Sign Out &amp; Back to Login
         </button>
       </form>
     </main>

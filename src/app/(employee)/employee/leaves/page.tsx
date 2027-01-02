@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { INITIAL_LEAVES, LeaveItem } from '@/lib/crm-types';
 import { useActionLock } from '@/lib/hooks/useActionLock';
+import { formatDisplayDate } from '@/lib/time/ist';
 
 interface LeaveBalanceCard {
   id: string;
@@ -49,15 +50,27 @@ export default function EmployeeLeavesPage() {
   }, []);
 
   const resolveConflict = async (id: string) => {
-    const res = await fetch('/api/leaves', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
+    await runLocked(`cancel-leave-${id}`, async () => {
+      setNotice(null);
+      const res = await fetch('/api/leaves', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.leaves)) {
+        setLeaves(data.leaves);
+        setNotice({ ok: true, text: 'Leave cancelled and balance restored.' });
+        fetch('/api/crm/employee/overview', { cache: 'no-store', credentials: 'include' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((ov) => {
+            if (Array.isArray(ov?.leaveBalances)) setBalances(ov.leaveBalances);
+          })
+          .catch(() => {});
+      } else {
+        setNotice({ ok: false, text: data.error ?? 'Failed to cancel leave.' });
+      }
     });
-    const data = await res.json();
-    if (res.ok && Array.isArray(data.leaves)) {
-      setLeaves(data.leaves);
-    }
   };
 
   const handleApplyLeave = async (e: React.FormEvent) => {
@@ -136,7 +149,7 @@ export default function EmployeeLeavesPage() {
                 className="text-[14px] font-bold text-amber-900"
                 style={{ fontFamily: 'var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif' }}
               >
-                Biometric Punch Detected on Approved Leave ({conflict.startDate})
+                Biometric Punch Detected on Approved Leave ({formatDisplayDate(conflict.startDate)})
               </p>
               <p className="text-[13px] text-amber-800 mt-1">
                 You scanned in at 08:56 AM despite an approved {conflict.leaveCode}. Cancel leave to restore 1.0 day?
@@ -275,7 +288,7 @@ export default function EmployeeLeavesPage() {
                   <tr key={lv.id} className="hover:bg-[#F8FAFC]/60">
                     <td className="px-5 py-3 font-mono font-bold text-[#057B95]">{lv.leaveCode}</td>
                     <td className="px-5 py-3 tabular-nums text-[#1E293B]">
-                      {lv.startDate} → {lv.endDate}
+                      {formatDisplayDate(lv.startDate)} → {formatDisplayDate(lv.endDate)}
                     </td>
                     <td className="px-5 py-3 tabular-nums">{lv.days}</td>
                     <td className="px-5 py-3 text-[#475569]">{lv.reason}</td>

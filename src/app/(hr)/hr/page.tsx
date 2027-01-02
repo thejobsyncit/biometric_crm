@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { PrintablePayslipModal, type PrintablePayslip } from "@/components/ui/PrintablePayslipModal";
 import { LeaveTypesManager } from "@/components/ui/LeaveTypesManager";
 import { SalaryCalculationModal, type CalcPayslipItem } from "@/components/ui/SalaryCalculationModal";
-import { formatIstDateTime, formatIstTime, getIstDateString, getIstMonthKey } from "@/lib/time/ist";
+import { formatDisplayDate, formatIstDateTime, formatIstTime, getIstDateString, getIstMonthKey } from "@/lib/time/ist";
 
 interface HrOverviewData {
   date: string;
@@ -148,6 +148,9 @@ export default function HrCommandCenterPage() {
   // Payroll month, mode & editor state
   const [attendanceDate, setAttendanceDate] = useState(getIstDateString());
   const [monthKey, setMonthKey] = useState(getIstMonthKey());
+  const [periodMode, setPeriodMode] = useState<"monthly" | "range">("monthly");
+  const [payrollFromDate, setPayrollFromDate] = useState(getIstDateString());
+  const [payrollToDate, setPayrollToDate] = useState(getIstDateString());
   const [prorataEnabled, setProrataEnabled] = useState(false);
   const [editingProfile, setEditingProfile] = useState<PayrollProfileItem | null>(null);
   const [editPayType, setEditPayType] = useState<"full_time" | "intern">("full_time");
@@ -351,15 +354,20 @@ export default function HrCommandCenterPage() {
   }
 
   async function runMonthlyPayroll() {
+    const payload =
+      periodMode === "range"
+        ? { action: "run_payroll", fromDate: payrollFromDate, toDate: payrollToDate, prorataEnabled }
+        : { action: "run_payroll", monthKey, prorataEnabled };
+    const label = periodMode === "range" ? `${payrollFromDate} to ${payrollToDate}` : monthKey;
     const res = await fetch("/api/crm/payroll", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "run_payroll", monthKey, prorataEnabled }),
+      body: JSON.stringify(payload),
     });
     const json = (await res.json()) as { totalEmployees?: number; totalNet?: number; error?: string };
     if (res.ok) {
       setNotice(
-        `The JobSync Payroll generated for ${monthKey} (${prorataEnabled ? "Pro-Rata" : "Standard"}): ${json.totalEmployees} employees, Net ₹${(json.totalNet ?? 0).toLocaleString("en-IN")}.`
+        `The JobSync Payroll generated for ${label} (${prorataEnabled ? "Pro-Rata" : "Standard"}): ${json.totalEmployees} employees, Net ₹${(json.totalNet ?? 0).toLocaleString("en-IN")}.`
       );
       load();
     } else {
@@ -380,24 +388,31 @@ export default function HrCommandCenterPage() {
   async function saveStructure(e: React.FormEvent) {
     e.preventDefault();
     if (!editingProfile) return;
-    const res = await fetch("/api/crm/payroll", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "upsert_profile",
-        employeeId: editingProfile.employee_id,
-        payType: editPayType,
-        monthlyCtc: editCtc,
-        monthlyStipend: editStipend,
-        enablePf: editEnablePf,
-        enableEsi: editEnableEsi,
-        professionalTax: editPt,
-      }),
-    });
-    if (res.ok) {
-      setNotice(`Updated salary structure for ${editingProfile.full_name}.`);
-      setEditingProfile(null);
-      load();
+    try {
+      const res = await fetch("/api/crm/payroll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "upsert_profile",
+          employeeId: editingProfile.employee_id,
+          payType: editPayType,
+          monthlyCtc: editCtc,
+          monthlyStipend: editStipend,
+          enablePf: editEnablePf,
+          enableEsi: editEnableEsi,
+          professionalTax: editPt,
+        }),
+      });
+      if (res.ok) {
+        setNotice(`Updated salary structure for ${editingProfile.full_name}.`);
+        setEditingProfile(null);
+        load();
+      } else {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setNotice(err.error ?? `Failed to update salary structure (HTTP ${res.status}).`);
+      }
+    } catch {
+      setNotice("Network error while saving salary structure.");
     }
   }
 
@@ -604,25 +619,46 @@ export default function HrCommandCenterPage() {
             )}
 
             {/* Searchable Employee Dropdown */}
-            <div className="relative">
-              <input
-                type="search"
-                value={enrollEmpSearch}
-                onFocus={() => setEnrollDropdownOpen(true)}
-                onChange={(e) => {
-                  setEnrollEmpSearch(e.target.value);
-                  setEnrollDropdownOpen(true);
-                }}
-                placeholder={
-                  (() => {
-                    const sel = data.employees.find((x) => x.id === enrollEmpId);
-                    return sel
-                      ? `Selected: ${sel.employee_code} — ${sel.full_name} (type to search...)`
-                      : "Search employee by name, ID, or department...";
-                  })()
+            <div
+              className="relative"
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setEnrollDropdownOpen(false);
                 }
-                className="w-full h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]"
-              />
+              }}
+            >
+              <div className="relative flex items-center">
+                <input
+                  type="search"
+                  value={enrollEmpSearch}
+                  onFocus={() => setEnrollDropdownOpen(true)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setEnrollDropdownOpen(false);
+                  }}
+                  onChange={(e) => {
+                    setEnrollEmpSearch(e.target.value);
+                    setEnrollDropdownOpen(true);
+                  }}
+                  placeholder={
+                    (() => {
+                      const sel = data.employees.find((x) => x.id === enrollEmpId);
+                      return sel
+                        ? `Selected: ${sel.employee_code} — ${sel.full_name} (type to search...)`
+                        : "Search employee by name, ID, or department...";
+                    })()
+                  }
+                  className="w-full h-10 rounded-lg border border-[#E2E8F0] pl-3 pr-16 text-[13px]"
+                />
+                {enrollDropdownOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setEnrollDropdownOpen(false)}
+                    className="absolute right-2 px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-[#475569]"
+                  >
+                    Close ✕
+                  </button>
+                )}
+              </div>
               {enrollDropdownOpen && (
                 <div className="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white shadow-lg divide-y divide-[#F1F5F9]">
                   {data.employees
@@ -719,7 +755,7 @@ export default function HrCommandCenterPage() {
                     {lv.full_name} ({lv.employee_code}) · <span className="text-[#057B95]">{lv.leave_code}</span> ({lv.total_days}d)
                     {lv.forwarded_to_hr === 1 && <span className="ml-2 px-2 py-0.5 rounded bg-purple-100 text-purple-800 text-[11px]">Forwarded by Manager</span>}
                   </p>
-                  <p className="text-xs text-[#64748B]">{lv.start_date} to {lv.end_date} — {lv.reason}</p>
+                  <p className="text-xs text-[#64748B]">{formatDisplayDate(lv.start_date)} to {formatDisplayDate(lv.end_date)} — {lv.reason}</p>
                 </div>
                 {lv.status === "pending" ? (
                   <div className="flex gap-2">
@@ -742,7 +778,7 @@ export default function HrCommandCenterPage() {
           {regularizations.map((r) => (
             <div key={r.id} className="rounded-xl border border-[#E2E8F0] p-4 flex flex-wrap justify-between items-center gap-3">
               <div>
-                <p className="font-semibold text-[14px]">{r.full_name} ({r.employee_code}) · {r.shift_date}</p>
+                <p className="font-semibold text-[14px]">{r.full_name} ({r.employee_code}) · {formatDisplayDate(r.shift_date)}</p>
                 <p className="text-xs text-[#64748B]">{r.reason}</p>
               </div>
               {r.status === "pending" ? (
@@ -772,7 +808,7 @@ export default function HrCommandCenterPage() {
                 {holidays.map((h) => (
                   <div key={h.id} className="py-2 flex justify-between">
                     <span className="font-semibold text-[#071F45]">{h.name}</span>
-                    <span className="font-mono text-[#64748B]">{h.holiday_date}</span>
+                    <span className="font-mono text-[#64748B]">{formatDisplayDate(h.holiday_date)}</span>
                   </div>
                 ))}
               </div>
@@ -917,7 +953,23 @@ export default function HrCommandCenterPage() {
                 />
                 Pro-Rata Mode (Paid Days + Paid Sundays)
               </label>
-              <input type="month" value={monthKey} onChange={(e) => setMonthKey(e.target.value)} className="h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+              <select
+                value={periodMode}
+                onChange={(e) => setPeriodMode(e.target.value as "monthly" | "range")}
+                className="h-10 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-xs font-semibold text-[#071F45]"
+              >
+                <option value="monthly">Monthly</option>
+                <option value="range">Date-to-Date</option>
+              </select>
+              {periodMode === "monthly" ? (
+                <input type="month" value={monthKey} onChange={(e) => setMonthKey(e.target.value)} className="h-10 rounded-lg border border-[#E2E8F0] px-3 text-[13px]" />
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <input type="date" value={payrollFromDate} onChange={(e) => setPayrollFromDate(e.target.value)} className="h-10 rounded-lg border border-[#E2E8F0] px-2.5 text-[13px]" />
+                  <span className="text-xs text-[#64748B] font-semibold">to</span>
+                  <input type="date" value={payrollToDate} onChange={(e) => setPayrollToDate(e.target.value)} className="h-10 rounded-lg border border-[#E2E8F0] px-2.5 text-[13px]" />
+                </div>
+              )}
               <button type="button" onClick={runMonthlyPayroll} className="px-4 h-10 rounded-lg bg-[#057B95] hover:bg-[#04667C] text-white text-[13px] font-semibold">
                 Run Payroll &amp; Payslips
               </button>
@@ -983,7 +1035,6 @@ export default function HrCommandCenterPage() {
                   <th className="px-4 py-2.5">Month</th>
                   <th className="px-4 py-2.5">Employee</th>
                   <th className="px-4 py-2.5">Paid Days</th>
-                  <th className="px-4 py-2.5">Gross (Comp A)</th>
                   <th className="px-4 py-2.5">Comp B</th>
                   <th className="px-4 py-2.5">LOP / Late</th>
                   <th className="px-4 py-2.5">OT / Bonus</th>
@@ -994,15 +1045,14 @@ export default function HrCommandCenterPage() {
               <tbody className="divide-y divide-[#E2E8F0]">
                 {payroll.payslips.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-4 py-6 text-center text-[#64748B]">Click &quot;Run Payroll &amp; Payslips&quot; to generate monthly payslips.</td>
+                    <td colSpan={8} className="px-4 py-6 text-center text-[#64748B]">Click &quot;Run Payroll &amp; Payslips&quot; to generate monthly payslips.</td>
                   </tr>
                 )}
                 {payroll.payslips.map((ps) => (
                   <tr key={ps.id}>
-                    <td className="px-4 py-2.5 font-mono">{ps.month_key}</td>
+                    <td className="px-4 py-2.5 font-mono">{formatDisplayDate(ps.month_key)}</td>
                     <td className="px-4 py-2.5 font-semibold">{ps.full_name} ({ps.employee_code})</td>
-                    <td className="px-4 py-2.5">{ps.paid_days ?? ps.present_days ?? 0}/{ps.calendar_days ?? 30} {ps.paid_sundays ? `(+${ps.paid_sundays} Sun)` : ""}</td>
-                    <td className="px-4 py-2.5 tabular-nums">₹{ps.gross_salary.toLocaleString("en-IN")}</td>
+                    <td className="px-4 py-2.5">{ps.paid_days ?? ps.present_days ?? 0}/{ps.calendar_days ?? 30}</td>
                     <td className="px-4 py-2.5 text-rose-700 tabular-nums">-₹{(ps.total_comp_b ?? 0).toLocaleString("en-IN")}</td>
                     <td className="px-4 py-2.5 text-rose-700 tabular-nums">-₹{ps.lop_deduction.toLocaleString("en-IN")}</td>
                     <td className="px-4 py-2.5 text-emerald-700 tabular-nums">+₹{((ps.overtime_pay ?? 0) + (ps.bonus ?? 0)).toLocaleString("en-IN")}</td>

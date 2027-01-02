@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { PrintablePayslipModal, type PrintablePayslip } from "@/components/ui/PrintablePayslipModal";
 import { useActionLock } from "@/lib/hooks/useActionLock";
-import { formatIstTime, getIstDateString } from "@/lib/time/ist";
+import { formatDisplayDate, formatIstTime, getIstDateString } from "@/lib/time/ist";
 
 interface EmployeeOverview {
   profile: {
@@ -81,9 +80,9 @@ interface EmployeeRegularization {
 export default function EmployeeWorkspacePage() {
   const [data, setData] = useState<EmployeeOverview | null>(null);
   const [regularizations, setRegularizations] = useState<EmployeeRegularization[]>([]);
-  const [selectedPayslip, setSelectedPayslip] = useState<PrintablePayslip | null>(null);
   const [tab, setTab] = useState<"dashboard" | "attendance" | "leaves" | "profile" | "support">("dashboard");
   const [notice, setNotice] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Regularization form state
   const [regDate, setRegDate] = useState(getIstDateString());
@@ -150,6 +149,24 @@ export default function EmployeeWorkspacePage() {
       }
     });
   }
+
+  useEffect(() => {
+    if (!data?.todayAttendance?.check_in_at || data.todayAttendance.check_out_at) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [data?.todayAttendance?.check_in_at, data?.todayAttendance?.check_out_at]);
+
+  const liveRunningLabel = (() => {
+    const ci = data?.todayAttendance?.check_in_at;
+    const co = data?.todayAttendance?.check_out_at;
+    if (!ci || co) return null;
+    const secs = Math.max(0, Math.floor((nowMs - new Date(ci).getTime()) / 1000));
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    return `${String(h).padStart(2, "0")}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
+  })();
 
   useEffect(() => {
     let active = true;
@@ -243,7 +260,7 @@ export default function EmployeeWorkspacePage() {
             ["dashboard", "Dashboard & Summary"],
             ["attendance", "Attendance History"],
             ["leaves", "Leaves & Balances"],
-            ["profile", "Profile & Payslips"],
+            ["profile", "Profile"],
             ["support", "Help & Support"],
           ] as const
         ).map(([id, label]) => (
@@ -264,7 +281,11 @@ export default function EmployeeWorkspacePage() {
         <div className="space-y-5">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <Card label="Today Check-In" value={formatIstTime(data.todayAttendance?.check_in_at, "Not Punched")} />
-            <Card label="Today Check-Out" value={formatIstTime(data.todayAttendance?.check_out_at, "Active")} />
+            <Card
+              label={liveRunningLabel ? "Live Running Hours" : "Today Check-Out"}
+              value={liveRunningLabel ?? formatIstTime(data.todayAttendance?.check_out_at, "Not Punched")}
+              accent={liveRunningLabel ? "text-emerald-700 tabular-nums" : undefined}
+            />
             <Card label={`Present (${data.monthlySummary.month})`} value={`${data.monthlySummary.presentDays} days`} accent="text-emerald-700" />
             <Card label="Monthly Net Hours" value={`${data.monthlySummary.totalNetHours}h`} accent="text-[#057B95]" />
           </div>
@@ -349,7 +370,7 @@ export default function EmployeeWorkspacePage() {
                   .filter((r) => (!attFromDate || r.shift_date >= attFromDate) && (!attToDate || r.shift_date <= attToDate))
                   .map((r) => (
                   <tr key={r.id}>
-                    <td className="px-4 py-2.5 font-mono font-semibold">{r.shift_date}</td>
+                    <td className="px-4 py-2.5 font-mono font-semibold">{formatDisplayDate(r.shift_date)}</td>
                     <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_in_at)}</td>
                     <td className="px-4 py-2.5 font-mono">{formatIstTime(r.check_out_at)}</td>
                     <td className="px-4 py-2.5 uppercase text-xs font-mono">{r.check_in_verify_mode ?? "—"}</td>
@@ -412,7 +433,7 @@ export default function EmployeeWorkspacePage() {
                 <div key={r.id} className="rounded-xl border border-[#E2E8F0] p-3.5 flex flex-wrap justify-between items-center gap-2">
                   <div>
                     <p className="font-semibold text-[13.5px] text-[#071F45]">
-                      {r.shift_date}
+                      {formatDisplayDate(r.shift_date)}
                       <span className="ml-2 text-xs font-mono text-[#64748B]">
                         In: {formatIstTime(r.requested_check_in)} · Out: {formatIstTime(r.requested_check_out)}
                       </span>
@@ -478,7 +499,7 @@ export default function EmployeeWorkspacePage() {
       )}
 
       {tab === "profile" && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div className="max-w-xl">
           <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-2 text-[13px]">
             <h2 className="font-bold text-[15px] mb-2">Personal Profile</h2>
             <p><strong>Employee ID:</strong> {data.profile?.employee_code}</p>
@@ -488,43 +509,9 @@ export default function EmployeeWorkspacePage() {
             <p><strong>Department:</strong> {data.profile?.department ?? "—"}</p>
             <p><strong>Designation:</strong> {data.profile?.designation ?? "—"}</p>
             <p><strong>Shift:</strong> {data.profile?.shift_name ?? "General Shift"}</p>
-            <p><strong>Joined On:</strong> {data.profile?.joined_on}</p>
-          </div>
-
-          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
-            <h2 className="font-bold text-[15px]">My Payslips</h2>
-            {data.payslips.length === 0 && <p className="text-[13px] text-[#64748B]">No payslips generated yet.</p>}
-            {data.payslips.map((ps) => (
-              <div key={ps.id} className="rounded-xl border border-[#E2E8F0] p-3 flex justify-between items-center text-[13px]">
-                <span className="font-semibold">{ps.month_key}</span>
-                <div className="flex items-center gap-3">
-                  <span>Net: <strong className="text-emerald-700">₹{ps.net_salary.toLocaleString()}</strong></span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSelectedPayslip({
-                        ...ps,
-                        employee_code: data.profile?.employee_code,
-                        full_name: data.profile?.full_name,
-                      })
-                    }
-                    className="px-2.5 py-1 rounded bg-[#057B95] text-white text-xs font-semibold"
-                  >
-                    Print / PDF
-                  </button>
-                </div>
-              </div>
-            ))}
+            <p><strong>Joined On:</strong> {formatDisplayDate(data.profile?.joined_on)}</p>
           </div>
         </div>
-      )}
-
-      {selectedPayslip && (
-        <PrintablePayslipModal
-          payslip={selectedPayslip}
-          companyName={data.profile?.company_name}
-          onClose={() => setSelectedPayslip(null)}
-        />
       )}
 
       {tab === "support" && (

@@ -91,9 +91,9 @@ export async function GET() {
                 lb.allocated_days, lb.used_days, (lb.allocated_days - lb.used_days) AS remaining_days
          FROM leave_balances lb
          JOIN leave_types lt ON lt.id = lb.leave_type_id
-         WHERE lb.employee_id = ? AND lb.tenant_id = ?
+         WHERE lb.employee_id = ? AND lb.tenant_id = ? AND lb.year = ?
          ORDER BY lt.code ASC`,
-        [session.id, session.tenantId]
+        [session.id, session.tenantId, Number(today.slice(0, 4)) || 2026]
       ),
       d1All(
         `SELECT lr.id, lt.code AS leave_code, lt.name AS leave_name, lr.start_date, lr.end_date,
@@ -157,7 +157,7 @@ export async function GET() {
         `INSERT OR IGNORE INTO leave_balances (id, tenant_id, employee_id, leave_type_id, year, allocated_days, used_days)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
-          `lb-${session.id}-${lt.id}`,
+          `lb-${session.id}-${lt.id}-${yearNum}`,
           session.tenantId,
           session.id,
           lt.id,
@@ -172,9 +172,9 @@ export async function GET() {
               lb.allocated_days, lb.used_days, (lb.allocated_days - lb.used_days) AS remaining_days
        FROM leave_balances lb
        JOIN leave_types lt ON lt.id = lb.leave_type_id
-       WHERE lb.employee_id = ? AND lb.tenant_id = ?
+       WHERE lb.employee_id = ? AND lb.tenant_id = ? AND lb.year = ?
        ORDER BY lt.code ASC`,
-      [session.id, session.tenantId]
+      [session.id, session.tenantId, yearNum]
     );
   }
 

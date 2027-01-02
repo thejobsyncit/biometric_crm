@@ -35,7 +35,7 @@ interface D1EmployeeRow {
   exit_remarks: string | null;
 }
 
-async function listTenantEmployees(tenantId: string): Promise<EmployeeRecord[]> {
+async function listTenantEmployees(tenantId: string, viewerRole?: string): Promise<EmployeeRecord[]> {
   const rows = await d1All<D1EmployeeRow>(
     `SELECT
        e.id, e.employee_code, e.full_name, e.email, e.department, e.department_id, e.designation,
@@ -49,9 +49,9 @@ async function listTenantEmployees(tenantId: string): Promise<EmployeeRecord[]> 
      FROM employees e
      LEFT JOIN shifts s ON s.id = e.shift_id
      LEFT JOIN employees c ON c.id = e.created_by
-     WHERE e.tenant_id = ?
+     WHERE e.tenant_id = ? AND (? != 'hr_admin' OR e.role != 'super_admin')
      ORDER BY e.created_at DESC`,
-    [tenantId]
+    [tenantId, viewerRole ?? "super_admin"]
   );
 
   return rows.map((r) => ({
@@ -94,7 +94,7 @@ function computeTenantNextCode(
 export async function GET() {
   const auth = await requireCustomerAuth(["hr_admin", "super_admin"]);
   if ("error" in auth) return auth.error;
-  const employees = await listTenantEmployees(auth.session.tenantId);
+  const employees = await listTenantEmployees(auth.session.tenantId, auth.session.role);
   const nextAutoCode = await generateRoleEmployeeCode(
     "employee",
     auth.session.tenantId,

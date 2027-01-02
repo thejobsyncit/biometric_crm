@@ -136,14 +136,51 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Leave id is required." }, { status: 400 });
   }
 
+  const existing = await d1First<{
+    id: string;
+    leave_type_id: string;
+    total_days: number;
+    start_date: string;
+    status: string;
+  }>(
+    `SELECT id, leave_type_id, total_days, start_date, status
+     FROM leave_requests
+     WHERE id = ? AND tenant_id = ? AND employee_id = ?
+     LIMIT 1`,
+    [body.id, session.tenantId, session.id]
+  );
+
+  if (!existing) {
+    return NextResponse.json({ error: "Leave request not found." }, { status: 404 });
+  }
+
   await d1Run(
     `UPDATE leave_requests
      SET status = 'cancelled_by_punch',
-         conflict_flagged = 0,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         conflict_flagged = 0
      WHERE id = ? AND tenant_id = ? AND employee_id = ?`,
     [body.id, session.tenantId, session.id]
   );
+
+  if (existing.status === "approved") {
+    const leaveYear = Number.parseInt(existing.start_date.slice(0, 4), 10) || 2026;
+    await d1Run(
+      `UPDATE leave_balances
+       SET used_days = MAX(0, used_days - ?)
+       WHERE tenant_id = ? AND employee_id = ? AND leave_type_id = ? AND year = ?`,
+      [existing.total_days, session.tenantId, session.id, existing.leave_type_id, leaveYear]
+    );
+  }
+
+  await logAudit({
+    tenantId: session.tenantId,
+    actorScope: "customer",
+    actorId: session.id,
+    action: "CANCEL_LEAVE_BY_PUNCH",
+    entityType: "leave_request",
+    entityId: body.id,
+    newValues: { restoredDays: existing.status === "approved" ? existing.total_days : 0 },
+  });
 
   const isHr = session.role === "hr_admin" || session.role === "super_admin";
   const leaves = await listLeavesForSession(session.tenantId, session.id, isHr);
