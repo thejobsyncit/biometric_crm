@@ -161,15 +161,26 @@ export async function GET(request: Request) {
         [session.tenantId, session.role]
       ),
       d1All(
-        `SELECT ${PAYSLIP_SELECT}, e.is_active, e.exited_on
-         FROM payslips ps
-         JOIN employees e ON e.id = ps.employee_id
-         WHERE ps.tenant_id = ?
-           AND (? != 'hr_admin' OR e.role != 'super_admin')
-           AND substr(ps.month_key, 1, 7) >= ?
-           AND substr(ps.month_key, 1, 7) <= ?
-         ORDER BY ps.month_key DESC, e.employee_code ASC`,
-        [session.tenantId, session.role, cutoffMonth, endMonth]
+        isCustomRange
+          ? `SELECT ${PAYSLIP_SELECT}, e.is_active, e.exited_on
+             FROM payslips ps
+             JOIN employees e ON e.id = ps.employee_id
+             WHERE ps.tenant_id = ?
+               AND (? != 'hr_admin' OR e.role != 'super_admin')
+               AND ps.month_key = ?
+             ORDER BY ps.month_key DESC, e.employee_code ASC`
+          : `SELECT ${PAYSLIP_SELECT}, e.is_active, e.exited_on
+             FROM payslips ps
+             JOIN employees e ON e.id = ps.employee_id
+             WHERE ps.tenant_id = ?
+               AND (? != 'hr_admin' OR e.role != 'super_admin')
+               AND ps.month_key NOT LIKE '% to %'
+               AND substr(ps.month_key, 1, 7) >= ?
+               AND substr(ps.month_key, 1, 7) <= ?
+             ORDER BY ps.month_key DESC, e.employee_code ASC`,
+        isCustomRange
+          ? [session.tenantId, session.role, `${customFrom} to ${customTo}`]
+          : [session.tenantId, session.role, cutoffMonth, endMonth]
       ),
       d1All<{ employee_id: string; total_mins: number }>(
         isCustomRange
@@ -576,9 +587,9 @@ export async function POST(request: Request) {
   const rangeEnd = isRangeMode ? rawToDate : `${monthKey}-${String(calendarDays).padStart(2, "0")}`;
   const rangeDays = isRangeMode
     ? Math.floor(
-        (new Date(`${rangeEnd}T00:00:00Z`).getTime() - new Date(`${rangeStart}T00:00:00Z`).getTime()) /
-          86400000
-      ) + 1
+      (new Date(`${rangeEnd}T00:00:00Z`).getTime() - new Date(`${rangeStart}T00:00:00Z`).getTime()) /
+      86400000
+    ) + 1
     : calendarDays;
   const todayStr = getIstDateString();
 
